@@ -1524,6 +1524,144 @@ function updateSyncButton() {
   }
 }
 
+// ── Disk layout ────────────────────────────────────────────
+// The linked folder mirrors the file tree: a file in "Notes / Work" is written to
+// "Notes/Work/<name>.md". Each file remembers where it was last written (_diskPath),
+// so a rename, move or delete removes the old copy from disk instead of leaving it
+// behind for the inbound scan to import again.
+//
+// _syncRemovals holds disk paths the app no longer wants (old names, deleted files).
+// They are deleted on the next sync and never re-imported while they wait.
+// All path comparisons are case-insensitive: Windows and macOS folders usually are,
+// and treating "Note.md" and "note.md" as different there would delete live files.
+const _syncRemovals = new Set();
+let _syncAgain      = false;   // a full sync was asked for while one was running
+let _syncAllTimer   = null;
+
+// Disk path for every file, keyed by file id. Same segment rules as zip export (safeSeg).
+// Two same-named files in one folder get "name (2).md" so neither overwrites the other.
+function _syncPaths() {
+  const map = new Map(), used = new Set();
+  for (const file of S.files) {
+    const dirs = [];
+    for (let id = file.folderId, f, n = 0; id && (f = getFolder(id)) && n < 64; id = f.parentId, n++) dirs.unshift(safeSeg(f.name));
+    const base = safeSeg(mdExt(file.name)).slice(0, -3);
+    let path;
+    for (let n = 1; ; n++) {
+      path = [...dirs, (n === 1 ? base : `${base} (${n})`) + '.md'].join('/');
+      if (!used.has(path.toLowerCase())) break;
+    }
+    used.add(path.toLowerCase());
+    map.set(file.id, path);
+  }
+  return map;
+}
+
+// Lower-cased paths the app owns: where files are going, where they are, and what is being removed.
+function _syncKnownPaths() {
+  const known = new Set([..._syncPaths().values()].map(p => p.toLowerCase()));
+  S.files.forEach(f => { if (f._diskPath) known.add(f._diskPath.toLowerCase()); });
+  _syncRemovals.forEach(p => known.add(p.toLowerCase()));
+  return known;
+}
+
+// Markdown to write for a file: live editor content for the open tab, raw source for
+// imported files never opened (no round trip), stored HTML otherwise.
+function _syncContent(file) {
+  if (file.id === S.activeTab && quill) return htmlToMd(getCleanHTML());
+  if (file._srcMd !== undefined) return file._srcMd;
+  return htmlToMd(file.htmlContent || '');
+}
+
+async function _syncDirOf(path, create) {
+  const parts = path.split('/');
+  const name  = parts.pop();
+  let dir = _syncHandle;
+  for (const p of parts) dir = await dir.getDirectoryHandle(p, { create });
+  return [dir, name, parts];
+}
+
+async function _syncWriteFile(file, path) {
+  const [dir, name] = await _syncDirOf(path, true);
+  const fh = await dir.getFileHandle(name, { create: true });
+  const writable = await fh.createWritable();
+  await writable.write(_syncContent(file));
+  await writable.close();
+  if (file._diskPath && file._diskPath !== path) _syncRemovals.add(file._diskPath);
+  _syncRemovals.delete(path);
+  file._diskPath = path;
+}
+
+// Called when files leave the workspace: their disk copies go on the removal list.
+function _syncForget(files) {
+  files.forEach(f => { if (f._diskPath) _syncRemovals.add(f._diskPath); });
+}
+
+// Delete queued paths from disk, then any directories that became empty.
+async function _flushSyncRemovals() {
+  if (!_syncActive || !_syncHandle || !_syncRemovals.size) return;
+  const live = new Set([..._syncPaths().values()].map(p => p.toLowerCase()));
+  S.files.forEach(f => { if (f._diskPath) live.add(f._diskPath.toLowerCase()); });
+  for (const path of [..._syncRemovals]) {
+    // Another file now lives at this path (e.g. two files swapped names): keep it.
+    if (live.has(path.toLowerCase())) { _syncRemovals.delete(path); continue; }
+    let dir, name, parts;
+    try {
+      [dir, name, parts] = await _syncDirOf(path, false);
+      await dir.removeEntry(name);
+    } catch (err) {
+      if (err.name === 'NotAllowedError') throw err;
+      if (err.name !== 'NotFoundError') continue;   // locked or busy: retry next sync
+    }
+    _syncRemovals.delete(path);
+    if (parts) await _syncPruneDirs(parts, live);
+  }
+}
+
+// Remove now-empty parent directories, deepest first. removeEntry without
+// { recursive } refuses a non-empty directory, so user files are never touched.
+async function _syncPruneDirs(parts, live) {
+  for (let i = parts.length; i > 0; i--) {
+    const prefix = parts.slice(0, i).join('/').toLowerCase() + '/';
+    if ([...live].some(p => p.startsWith(prefix))) return;
+    try {
+      let parent = _syncHandle;
+      for (const p of parts.slice(0, i - 1)) parent = await parent.getDirectoryHandle(p);
+      await parent.removeEntry(parts[i - 1]);
+    } catch { return; }
+  }
+}
+
+// Every .md file under dir, as [relativePath, fileHandle]. Hidden entries
+// (.git, .obsidian, .trash …) are skipped.
+async function _syncScan(dir, prefix = '', out = [], depth = 0) {
+  for await (const [name, entry] of dir.entries()) {
+    if (name.startsWith('.')) continue;
+    if (entry.kind === 'directory') {
+      if (depth < 16) await _syncScan(entry, prefix + name + '/', out, depth + 1);
+    } else if (name.endsWith('.md')) {
+      out.push([prefix + name, entry]);
+    }
+  }
+  return out;
+}
+
+// Folder id for a list of directory names, creating missing folders in the tree.
+function _syncFolderFor(dirs) {
+  let parentId = null;
+  for (const name of dirs) {
+    let f = S.folders.find(x => (x.parentId || null) === parentId && safeSeg(x.name) === name);
+    if (!f) { f = { id: uid(), name, parentId, collapsed: false }; S.folders.push(f); }
+    parentId = f.id;
+  }
+  return parentId;
+}
+
+async function _syncReadMd(entry) {
+  const fileObj = await entry.getFile();
+  return fileObj.size > MAX_MD_BYTES ? null : fileObj.text();
+}
+
 // ── Auto-save the active file to the linked folder ─────────
 async function syncActiveFile() {
   if (!_syncActive || !_syncHandle) return;
@@ -1532,11 +1670,7 @@ async function syncActiveFile() {
   const btn = document.getElementById('btn-sync');
   try {
     btn?.classList.add('syncing');
-    const fname = file.name.endsWith('.md') ? file.name : file.name + '.md';
-    const fh = await _syncHandle.getFileHandle(fname, { create: true });
-    const writable = await fh.createWritable();
-    await writable.write(htmlToMd(getCleanHTML()));
-    await writable.close();
+    await _syncWriteFile(file, _syncPaths().get(file.id));
     _lastSyncTime = Date.now();
     _updateSyncAge();
   } catch (err) {
@@ -1553,27 +1687,28 @@ function scheduleSyncSave() {
   clearTimeout(_syncTimer);
   _syncTimer = setTimeout(syncActiveFile, 1200);
 }
+// After a rename, move or delete: rewrite paths and clear old copies soon.
+function scheduleSyncAll() {
+  if (!_syncActive) return;
+  clearTimeout(_syncAllTimer);
+  _syncAllTimer = setTimeout(syncAllFiles, 300);
+}
 
 // ── Save every file in the workspace to the linked folder ──
 async function syncAllFiles() {
   if (!_syncActive || !_syncHandle) return;
-  if (_syncAllRunning) return;   // skip if a sync is already in flight
+  if (_syncAllRunning) { _syncAgain = true; return; }   // run once more when the current pass ends
   _syncAllRunning = true;
   const btn = document.getElementById('btn-sync');
   flushContent();   // flush active quill state into file.htmlContent
   try {
     btn?.classList.add('syncing');
-    await Promise.all(S.files.map(async file => {
-      const fname = file.name.endsWith('.md') ? file.name : file.name + '.md';
-      // If file was imported but never opened, write original markdown directly — no round-trip.
-      const content = file._srcMd !== undefined
-        ? file._srcMd
-        : (file.id === S.activeTab && quill ? htmlToMd(getCleanHTML()) : htmlToMd(file.htmlContent || ''));
-      const fh = await _syncHandle.getFileHandle(fname, { create: true });
-      const writable = await fh.createWritable();
-      await writable.write(content);
-      await writable.close();
-    }));
+    const paths = _syncPaths();
+    // One bad file name (e.g. a character the OS rejects) must not stop the others.
+    await Promise.all(S.files.map(file => _syncWriteFile(file, paths.get(file.id)).catch(err => {
+      if (err.name === 'NotAllowedError') throw err;
+    })));
+    await _flushSyncRemovals();
     _lastSyncTime = Date.now();
     _updateSyncAge();
     // Always scan for new inbound files — FSO is real-time but unreliable; poll is the fallback
@@ -1588,23 +1723,25 @@ async function syncAllFiles() {
   } finally {
     btn?.classList.remove('syncing');
     _syncAllRunning = false;
+    if (_syncAgain) { _syncAgain = false; scheduleSyncAll(); }
   }
 }
 
 // ── Inbound: import new .md files from folder not yet in app ──
+// "New" means a path the app neither writes to, nor last wrote to, nor is removing.
 async function _importNewFilesFromFolder() {
   if (!_syncHandle || _importRunning) return false;
   _importRunning = true;
   let didImport = false;
   try {
-    for await (const [name, entry] of _syncHandle.entries()) {
-      if (entry.kind !== 'file' || !name.endsWith('.md')) continue;
-      const alreadyExists = S.files.some(f => (f.name.endsWith('.md') ? f.name : f.name + '.md') === name);
-      if (alreadyExists) continue;
-      const fileObj = await entry.getFile();
-      if (fileObj.size > MAX_MD_BYTES) continue;
-      const md = await fileObj.text();
-      S.files.push({ id: uid(), name, folderId: null, htmlContent: '', _srcMd: md, lastModified: Date.now() });
+    for (const [path, entry] of await _syncScan(_syncHandle)) {
+      if (_syncKnownPaths().has(path.toLowerCase())) continue;
+      const md = await _syncReadMd(entry);
+      // Re-check after the await: the file may have been created or deleted in the app meanwhile.
+      if (md === null || _syncKnownPaths().has(path.toLowerCase())) continue;
+      const dirs = path.split('/');
+      const name = dirs.pop();
+      S.files.push({ id: uid(), name, folderId: _syncFolderFor(dirs), htmlContent: '', _srcMd: md, _diskPath: path, lastModified: Date.now() });
       didImport = true;
     }
   } catch { /* ignore permission errors */ } finally {
@@ -1615,6 +1752,14 @@ async function _importNewFilesFromFolder() {
 
 // ── Connect / disconnect ───────────────────────────────────
 async function connectSync(handle) {
+  // Re-linking the same folder (after a permission loss) keeps pending removals;
+  // a different folder starts clean.
+  let sameFolder = false;
+  try { sameFolder = !!_syncHandle && await _syncHandle.isSameEntry(handle); } catch { /* treat as new */ }
+  if (!sameFolder) {
+    _syncRemovals.clear();
+    S.files.forEach(f => { delete f._diskPath; });
+  }
   _syncHandle = handle;
   _syncActive = true;
   updateSyncButton();
@@ -1623,24 +1768,30 @@ async function connectSync(handle) {
   // These need to be written to the folder — collected now before the import loop adds more.
   const preExistingIds = new Set(S.files.map(f => f.id));
 
-  // Import all .md files from the folder — store raw markdown as _srcMd, convert lazily.
+  // Import all .md files from the folder tree — store raw markdown as _srcMd, convert lazily.
   // This keeps the main thread free during import (no mdToHtml blocking per file).
+  // A file whose path matches one already in the workspace takes the disk content.
   const imported = [];
   try {
-    for await (const [name, entry] of handle.entries()) {
-      if (entry.kind !== 'file' || !name.endsWith('.md')) continue;
-      const fileObj = await entry.getFile();
-      if (fileObj.size > MAX_MD_BYTES) continue;
-      const md = await fileObj.text();
-      const existing = S.files.find(f => f.name === name);
+    const byPath = new Map();
+    for (const [id, p] of _syncPaths()) byPath.set(p.toLowerCase(), id);
+    S.files.forEach(f => { if (f._diskPath) byPath.set(f._diskPath.toLowerCase(), f.id); });
+    for (const [path, entry] of await _syncScan(handle)) {
+      if ([..._syncRemovals].some(p => p.toLowerCase() === path.toLowerCase())) continue;
+      const md = await _syncReadMd(entry);
+      if (md === null) continue;
+      const existing = getFile(byPath.get(path.toLowerCase()));
       if (existing) {
         existing._srcMd       = md;
         existing.htmlContent  = '';   // cleared; resolved on next open
         existing._headingsCache = undefined;
+        existing._diskPath    = path;
         existing.lastModified = Date.now();
         imported.push(existing);
       } else {
-        const newFile = { id: uid(), name, folderId: null, htmlContent: '', _srcMd: md, lastModified: Date.now() };
+        const dirs = path.split('/');
+        const name = dirs.pop();
+        const newFile = { id: uid(), name, folderId: _syncFolderFor(dirs), htmlContent: '', _srcMd: md, _diskPath: path, lastModified: Date.now() };
         S.files.push(newFile);
         imported.push(newFile);
       }
@@ -1664,28 +1815,25 @@ async function connectSync(handle) {
   _syncAgeTimer = setInterval(_updateSyncAge, 1000);
   _updateSyncAge();
 
-  // Write only files that existed before this connect (not the ones just read from disk).
-  // Imported files are already on disk — no point converting them back immediately.
-  const toWrite = S.files.filter(f => preExistingIds.has(f.id));
-  if (toWrite.length > 0) {
-    const btn = document.getElementById('btn-sync');
-    btn?.classList.add('syncing');
-    flushContent();
-    try {
-      await Promise.all(toWrite.map(async file => {
-        const fname = file.name.endsWith('.md') ? file.name : file.name + '.md';
-        const content = file.id === S.activeTab && quill
-          ? htmlToMd(getCleanHTML())
-          : htmlToMd(file.htmlContent || '');
-        const fh = await _syncHandle.getFileHandle(fname, { create: true });
-        const writable = await fh.createWritable();
-        await writable.write(content);
-        await writable.close();
-      }));
-      _lastSyncTime = Date.now();
-    } finally {
-      btn?.classList.remove('syncing');
-    }
+  // Write only files that existed before this connect and were not just read from disk.
+  // (Files that took the disk content are already there; writing them would round-trip
+  // or, before they are opened, blank them.)
+  const importedIds = new Set(imported.map(f => f.id));
+  const toWrite = S.files.filter(f => preExistingIds.has(f.id) && !importedIds.has(f.id));
+  const btn = document.getElementById('btn-sync');
+  btn?.classList.add('syncing');
+  try {
+    if (toWrite.length > 0) flushContent();
+    const paths = _syncPaths();
+    await Promise.all(toWrite.map(file => _syncWriteFile(file, paths.get(file.id)).catch(err => {
+      if (err.name === 'NotAllowedError') throw err;
+    })));
+    await _flushSyncRemovals();
+    _lastSyncTime = Date.now();
+  } catch (err) {
+    if (err.name === 'NotAllowedError') { _syncActive = false; updateSyncButton(); return; }
+  } finally {
+    btn?.classList.remove('syncing');
   }
 
   clearInterval(_syncIntervalId);
@@ -1699,7 +1847,7 @@ async function connectSync(handle) {
     _syncObserver = new FileSystemObserver(async () => {
       if (await _importNewFilesFromFolder()) renderTree();
     });
-    await _syncObserver.observe(handle);
+    try { await _syncObserver.observe(handle, { recursive: true }); } catch { /* poll still covers it */ }
   }
 }
 async function disconnectSync() {
@@ -1712,8 +1860,12 @@ async function disconnectSync() {
   _syncHandle = null;
   _syncActive = false;
   _syncAllRunning = false;
+  _syncAgain = false;
   _importRunning = false;
   clearTimeout(_syncTimer);
+  clearTimeout(_syncAllTimer);
+  _syncRemovals.clear();
+  S.files.forEach(f => { delete f._diskPath; });
   const ageEl = document.getElementById('sync-age');
   if (ageEl) ageEl.textContent = '';
   updateSyncButton();
@@ -1942,7 +2094,7 @@ function applyFolderDrop(row, folderId) {
         if (f) f.parentId = folderId;
       }
     }
-    renderTree();
+    renderTree(); scheduleSyncAll();
   });
 }
 
@@ -1968,7 +2120,7 @@ function applyRowDrop(row, type, id, parentId) {
     const above = row.classList.contains('drop-above');
     clearDropStyles();
     moveItem(drag.type, drag.id, type, id, parentId, above);
-    renderTree();
+    renderTree(); scheduleSyncAll();
   });
 }
 
@@ -2313,7 +2465,7 @@ function promptRenameFile(fileId) {
   showModal('Rename', 'New name:', f.name, name => {
     if (!name) return;
     f.name = mdExt(name);
-    renderTree(); renderTabs(); updateNav();
+    renderTree(); renderTabs(); updateNav(); scheduleSyncAll();
   });
 }
 function promptRenameFolder(folderId) {
@@ -2321,25 +2473,27 @@ function promptRenameFolder(folderId) {
   if (!f) return;
   showModal('Rename Folder', 'New name:', f.name, name => {
     if (!name) return;
-    f.name = name; renderTree();
+    f.name = name; renderTree(); scheduleSyncAll();
   });
 }
 function deleteFile(fileId) {
   if (!confirm('Delete this file?')) return;
   closeTab(fileId);
+  _syncForget(S.files.filter(f => f.id === fileId));
   S.files = S.files.filter(f => f.id !== fileId);
-  renderTree();
+  renderTree(); scheduleSyncAll();
 }
 function deleteFolder(folderId) {
   if (!confirm('Delete this folder and all its contents?')) return;
   deleteFolderRecursive(folderId);
-  renderTree();
+  renderTree(); scheduleSyncAll();
 }
 function deleteFolderRecursive(folderId) {
   S.files.filter(f => f.folderId === folderId).forEach(f => {
     S.openTabs = S.openTabs.filter(id => id !== f.id);
     if (S.activeTab === f.id) { S.activeTab = null; }
   });
+  _syncForget(S.files.filter(f => f.folderId === folderId));
   S.files   = S.files.filter(f => f.folderId !== folderId);
   S.folders.filter(f => f.parentId === folderId).forEach(f => deleteFolderRecursive(f.id));
   S.folders = S.folders.filter(f => f.id !== folderId);

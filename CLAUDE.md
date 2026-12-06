@@ -92,6 +92,8 @@ Nothing is persisted to localStorage — workspace lives in memory and is export
 
 **Ctrl+click links.** A delegated `click` listener on `#editor-pane` (which is never torn down) intercepts clicks where `e.ctrlKey || e.metaKey` is true and the target is inside an `<a href>`. It reads the raw `href` attribute (not `a.href`) to avoid the browser resolving protocol-less values like `www.google.com` as relative paths against the page base URL. If no URL scheme is detected (regex `/^[a-z][a-z\d+\-.]*:/i`), `https://` is prepended before calling `window.open`. Do not use `a.href` (the DOM property) here — it always returns an absolute URL resolved against the page origin.
 
+**Local folder sync mirrors the tree.** "Link local folder" (File System Access API, Chromium only) writes each file to the path of its folder in the tree, e.g. `Notes/Work/plan.md`, using the same `safeSeg` rules as zip export. `_syncPaths()` is the single source of those paths; same-named files in one folder get `name (2).md`. Each file remembers where it was last written in `file._diskPath`. When a file is renamed, moved or deleted, its old `_diskPath` goes into `_syncRemovals`; the next sync deletes it, and `removeEntry` without `{ recursive }` prunes directories that became empty (so non-`.md` user files are never touched). The inbound scan (`_importNewFilesFromFolder`, 60s poll + `FileSystemObserver`) imports only `.md` paths that are not a current path, a `_diskPath`, or a pending removal — that is what stops deleted or renamed files from coming back. Path comparisons are case-insensitive, because Windows/macOS folders are, and removing `Note.md` after writing `note.md` there would delete the live file. Any new code that renames, moves or deletes files or folders must call `_syncForget(files)` for removed files and `scheduleSyncAll()` afterwards.
+
 ### Drag & drop (file tree)
 - `applyDrag(row, type, id)` — makes a row draggable, sets `drag.type` / `drag.id` on dragstart
 - `applyFolderDrop(row, folderId)` — handles all interactions when hovering over a folder row using **three vertical zones**: top 25% → `drop-above` (reorder before folder), middle 50% → `drop-into` (move inside folder), bottom 25% → `drop-below` (reorder after folder). Drop into moves the item into the folder; drop above/below reorders among siblings using `moveItem` for folder→folder, or changes `folderId` to the target folder's parent for file→folder.
@@ -120,6 +122,7 @@ Run `bash tests/run-tests.sh` before pushing (needs internet for the CDN libs; n
 - Mark a known bug with `{ known: 'reason' }` → reported as `XFAIL`, doesn't fail the run; if it starts passing it shows `XPASS` — remove the flag.
 - The suite runs from `file://`, where Quill rewrites relative/protocol-less links to `about:blank`, so only absolute and `mailto:` links are asserted.
 - Any new code path that puts HTML into the editor needs a matching XSS test.
+- Folder sync tests use an in-memory stand-in for the directory handle (`memDir`), not the real API. Do not hand real `Blob`/`File` objects to async code in tests (use bytes, see `asUpload`): under `--virtual-time-budget`, Blob reads can outlast `waitFor` and finish inside the next test.
 
 ## Keyboard shortcuts
 
