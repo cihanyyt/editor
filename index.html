@@ -4,17 +4,19 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="referrer" content="no-referrer">
-<title>editorapp V5.8</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="preconnect" href="https://cdnjs.cloudflare.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@300;400;500;600&family=Merriweather:wght@400;700&family=Syne:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link href="https://cdnjs.cloudflare.com/ajax/libs/quill/1.3.7/quill.snow.min.css" rel="stylesheet" integrity="sha512-/FHUK/LsH78K9XTqsR9hbzr21J8B8RwHR/r8Jv9fzry6NVAOVIGFKQCNINsbhK7a1xubVu2r5QZcz2T9cKpubw==" crossorigin="anonymous">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/quill/1.3.7/quill.min.js" integrity="sha512-P2W2rr8ikUPfa31PLBo5bcBQrsa+TNj8jiKadtaIrHQGMo6hQM6RdPjQYxlNguwHz8AwSQ28VkBK6kHBLgd/8g==" crossorigin="anonymous"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js" integrity="sha512-pmjEJQ7CveksANaAKdCJZMig7eAcCFFzE1b5XnlnxdB/vU3AOStJ5SF7w4tFuqskuU31ETnAaWTYRQOYg2WHKw==" crossorigin="anonymous"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/turndown/7.1.2/turndown.min.js" integrity="sha512-7V0hFVI06CJbkXSOgZtdqg40iSPxK+a9nEehUcp299C0elYdeNG+w7ceJ1Ko6WPrLjERkC5pnriiylQWM9Vnpg==" crossorigin="anonymous"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha512-XMVd28F1oH/O71fzwBnV7HucLxVwtxf26XV8P4wPk26EDxuGZ91N8bsOttmnomcCD3CS5ZMRL50H0GgOHvegtg==" crossorigin="anonymous"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.4.16/purify.min.js" integrity="sha512-flQmhkXNRQ3iUfvtdCobtpMjCb6kE+zLnTiAulAQJ3WykVfy84JvCMOo6vhwWXHTXjR25h9Zj+LyGFRWKjRoag==" crossorigin="anonymous"></script>
+<title>editorapp V5.9</title>
+<meta name="theme-color" content="#f5f3ee">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<!-- All dependencies are vendored in ./vendor so the app runs with no network (see vendor/README.md) -->
+<link href="vendor/fonts/fonts.css" rel="stylesheet">
+<link href="vendor/quill.snow.css" rel="stylesheet">
+<script src="vendor/quill.min.js"></script>
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/turndown.js"></script>
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/purify.min.js"></script>
 
 <style>
 /* ─── RESET & TOKENS ─────────────────────────────────────── */
@@ -479,6 +481,37 @@ body.drawer-open #drawer { width: var(--sb-w); }
 
 #file-tree { flex: 1; overflow-y: auto; padding: 6px 0; }
 
+/* ─── SEARCH (drawer) ───────────────────────────────────── */
+#drawer-search { padding: 8px 10px 4px; flex-shrink: 0; position: relative; }
+#search-input {
+  width: 100%; height: 30px; padding: 0 44px 0 10px; border-radius: 7px;
+  border: 1px solid var(--c-border); background: var(--c-raised); color: var(--c-text);
+  font-family: var(--f-mono); font-size: 12px; outline: none;
+}
+#search-input:focus { border-color: var(--c-accent); }
+#search-input::placeholder { color: var(--c-text3); }
+.search-kbd {
+  position: absolute; right: 18px; top: 50%; margin-top: 2px; transform: translateY(-50%);
+  font-family: var(--f-mono); font-size: 10px; color: var(--c-text3); pointer-events: none;
+}
+#search-input:focus + .search-kbd, #search-input:not(:placeholder-shown) + .search-kbd { display: none; }
+#search-results { flex: 1; overflow-y: auto; padding: 4px 0 6px; display: none; }
+#drawer.searching #search-results { display: block; }
+#drawer.searching #file-tree { display: none; }
+.search-empty { padding: 12px 16px; font-size: 12px; color: var(--c-text3); font-family: var(--f-mono); }
+.search-file { padding: 6px 12px 2px 16px; cursor: pointer; display: flex; align-items: baseline; gap: 6px; }
+.search-file-name { font-size: 12px; font-weight: 600; color: var(--c-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-file-path { font-size: 10px; color: var(--c-text3); font-family: var(--f-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-file-count { margin-left: auto; font-size: 10px; color: var(--c-text3); font-family: var(--f-mono); flex-shrink: 0; }
+.search-hit {
+  padding: 3px 12px 3px 26px; font-size: 11.5px; line-height: 1.45; color: var(--c-text2);
+  cursor: pointer; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+.search-file:hover, .search-hit:hover, .search-sel { background: var(--c-raised); }
+.search-sel { box-shadow: inset 2px 0 0 var(--c-accent); }
+#search-results mark { background: var(--c-accent-dim); color: var(--c-text); border-radius: 2px; padding: 0 1px; }
+
 #drawer-footer {
   border-top: 1px solid var(--c-border); padding: 10px 12px;
   flex-shrink: 0;
@@ -830,6 +863,12 @@ body.reading-mode .ql-container { border-top: 2px solid var(--c-accent) !importa
         </div>
       </div>
 
+      <div id="drawer-search">
+        <input id="search-input" type="search" placeholder="Search notes" autocomplete="off" spellcheck="false"
+               aria-label="Search all notes" aria-controls="search-results">
+        <span class="search-kbd">Ctrl K</span>
+      </div>
+      <div id="search-results" role="listbox" aria-label="Search results"></div>
       <div id="file-tree"></div>
 
       <div id="drawer-footer">
@@ -934,7 +973,7 @@ body.reading-mode .ql-container { border-top: 2px solid var(--c-accent) !importa
 // ═══════════════════════════════════════════════════════════
 // STATE
 // ═══════════════════════════════════════════════════════════
-const APP_VERSION = 'V5.8';
+const APP_VERSION = 'V5.9';
 // Markdown files in the repo root to load automatically on startup.
 // Adjust this list to match the .md files alongside index.html.
 const PRELOAD_FILES = [];   // no files auto-loaded on startup — terminal welcome shown instead
@@ -1949,6 +1988,8 @@ function applyTheme() {
     // Moon icon — click to go dark
     icon.innerHTML = '<path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>';
   }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = getComputedStyle(document.documentElement).getPropertyValue('--c-base').trim();
 }
 function toggleTheme() { _isDark = !_isDark; applyTheme(); }
 
@@ -2252,6 +2293,197 @@ function renderLevel(container, parentId, depth) {
     }
   });
 }
+
+// ═══════════════════════════════════════════════════════════
+// SEARCH ACROSS ALL NOTES  (drawer box + Ctrl/Cmd+K)
+// ═══════════════════════════════════════════════════════════
+const SEARCH_MAX_FILES = 50;   // result groups shown
+const SEARCH_MAX_HITS  = 3;    // snippets shown per file
+const SEARCH_CTX       = 40;   // chars of context around a hit
+let _searchTimer = null;
+let _searchSel   = 0;          // index into the rendered .search-row list
+
+// Plain text of a note, one line per block. Cached against the exact HTML so
+// any edit path (flush, md pane, sync, import) invalidates it automatically.
+function getFileText(file) {
+  if (file._srcMd !== undefined) return file._srcMd;   // not yet converted: search the markdown
+  // The open note's latest edits live in Quill until the next flush; read them without
+  // flushing, so searching never bumps lastModified (which drives "sort by last edit").
+  const html = (file.id === S.activeTab && quill ? getCleanHTML() : file.htmlContent) || '';
+  if (file._textCache && file._textCache.html === html) return file._textCache.text;
+  const doc = new DOMParser().parseFromString(html, 'text/html');   // inert: no scripts, no loads
+  doc.body.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,pre,blockquote,tr,td,th,br,div')
+    .forEach(el => el.after(doc.createTextNode('\n')));
+  const text = doc.body.textContent.replace(/[ \t ]+/g, ' ').replace(/\n\s*/g, '\n').trim();
+  file._textCache = { html, text };
+  return text;
+}
+
+// Pure search: returns [{ file, nameHit, count, hits:[{ n, before, match, after }] }]
+// n is the 0-based occurrence of the query in the note, used to jump to it.
+function searchNotes(query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const out = [];
+  for (const file of S.files) {
+    const nameHit = file.name.toLowerCase().includes(q);
+    const text = getFileText(file), lower = text.toLowerCase();
+    const hits = [];
+    let count = 0;
+    for (let i = lower.indexOf(q); i !== -1; i = lower.indexOf(q, i + q.length)) {
+      if (hits.length < SEARCH_MAX_HITS) {
+        const s = Math.max(0, i - SEARCH_CTX), e = Math.min(text.length, i + q.length + SEARCH_CTX);
+        hits.push({
+          n: count,
+          before: (s > 0 ? '…' : '') + text.slice(s, i).replace(/\s+/g, ' ').trimStart(),
+          match:  text.slice(i, i + q.length),
+          after:  text.slice(i + q.length, e).replace(/\s+/g, ' ').trimEnd() + (e < text.length ? '…' : ''),
+        });
+      }
+      count++;
+    }
+    if (nameHit || count) out.push({ file, nameHit, count, hits });
+  }
+  // Name matches first, then by number of hits, then most recently edited
+  out.sort((a, b) => (b.nameHit - a.nameHit) || (b.count - a.count) || ((b.file.lastModified || 0) - (a.file.lastModified || 0)));
+  return out;
+}
+
+// Build "<before><mark>match</mark><after>" with text nodes only (names/notes are untrusted)
+function _searchLine(el, before, match, after) {
+  el.append(before);
+  const m = document.createElement('mark'); m.textContent = match; el.append(m);
+  el.append(after);
+}
+
+function renderSearch() {
+  const input = document.getElementById('search-input');
+  const box   = document.getElementById('search-results');
+  const drawer = document.getElementById('drawer');
+  const query = input.value;
+  clearTimeout(_searchTimer); _searchTimer = null;
+  box.textContent = '';
+  _searchSel = 0;
+  if (!query.trim()) { drawer.classList.remove('searching'); return; }
+  drawer.classList.add('searching');
+  const results = searchNotes(query);
+  if (!results.length) {
+    const d = document.createElement('div');
+    d.className = 'search-empty'; d.textContent = 'No matches';
+    box.appendChild(d); return;
+  }
+  const q = query.trim().toLowerCase();
+  results.slice(0, SEARCH_MAX_FILES).forEach(({ file, nameHit, count, hits }) => {
+    const head = document.createElement('div');
+    head.className = 'search-file search-row';
+    head.setAttribute('role', 'option');
+    head.dataset.fileId = file.id;
+    head.dataset.n = hits.length && !nameHit ? '0' : '-1';   // name hit → open at top
+    const name = document.createElement('span');
+    name.className = 'search-file-name';
+    if (nameHit) {
+      const i = file.name.toLowerCase().indexOf(q);
+      _searchLine(name, file.name.slice(0, i), file.name.slice(i, i + q.length), file.name.slice(i + q.length));
+    } else name.textContent = file.name;
+    head.appendChild(name);
+    const fp = folderPath(file.folderId);
+    if (fp) { const p = document.createElement('span'); p.className = 'search-file-path'; p.textContent = fp; head.appendChild(p); }
+    if (count) { const c = document.createElement('span'); c.className = 'search-file-count'; c.textContent = count; head.appendChild(c); }
+    box.appendChild(head);
+    hits.forEach(h => {
+      const row = document.createElement('div');
+      row.className = 'search-hit search-row';
+      row.setAttribute('role', 'option');
+      row.dataset.fileId = file.id;
+      row.dataset.n = h.n;
+      _searchLine(row, h.before, h.match, h.after);
+      box.appendChild(row);
+    });
+  });
+  _markSearchSel();
+}
+
+function _searchRows() { return Array.from(document.querySelectorAll('#search-results .search-row')); }
+function _markSearchSel() {
+  _searchRows().forEach((r, i) => {
+    r.classList.toggle('search-sel', i === _searchSel);
+    r.setAttribute('aria-selected', i === _searchSel);
+    if (i === _searchSel) r.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+// Open a file and select the n-th occurrence of query (n < 0: just open it)
+function jumpToMatch(fileId, query, n) {
+  if (!getFile(fileId)) return;
+  if (S.activeTab !== fileId || !quill) openFile(fileId);
+  if (window.innerWidth <= 767) closeDrawer();   // drawer covers the editor on mobile
+  const q = (query || '').trim().toLowerCase();
+  if (!quill || !q || n < 0) { quill && quill.focus(); return; }
+  const text = quill.getText().toLowerCase();
+  let idx = -1;
+  for (let i = text.indexOf(q), k = 0; i !== -1; i = text.indexOf(q, i + q.length), k++) {
+    if (idx === -1) idx = i;           // fallback: first occurrence
+    if (k === n) { idx = i; break; }
+  }
+  if (idx !== -1) {
+    quill.setSelection(idx, q.length, 'api');   // also scrolls the selection into view
+    const b = quill.getBounds(idx, q.length);   // centre it rather than leave it at the edge
+    if (b) quill.root.scrollTop += b.top - quill.root.clientHeight / 2;
+    return;
+  }
+  // Text that Quill keeps outside its text model (e.g. table cells): find the element instead
+  const el = Array.from(quill.root.querySelectorAll('td,th,li,p,pre,h1,h2,h3,blockquote'))
+    .find(e => e.textContent.toLowerCase().includes(q));
+  if (el) {
+    el.scrollIntoView({ block: 'center' });
+    el.style.transition = 'background 0.2s';
+    el.style.background = 'var(--c-accent-dim)';
+    setTimeout(() => { el.style.background = ''; el.style.transition = ''; }, 900);
+  }
+}
+
+function openSearch() {
+  if (!S.drawerOpen) openDrawer();
+  const input = document.getElementById('search-input');
+  input.focus(); input.select();
+  if (input.value.trim()) renderSearch();   // notes may have changed since the last search
+}
+
+function clearSearch() {
+  const input = document.getElementById('search-input');
+  input.value = '';
+  renderSearch();
+}
+
+(function initSearch() {
+  const input = document.getElementById('search-input');
+  input.addEventListener('input', () => {
+    clearTimeout(_searchTimer);
+    _searchTimer = setTimeout(() => { _searchTimer = null; renderSearch(); }, 120);
+  });
+  input.addEventListener('keydown', e => {
+    const rows = _searchRows();
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!rows.length) return;
+      _searchSel = (_searchSel + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+      _markSearchSel();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (_searchTimer) renderSearch();                   // typed faster than the debounce: refresh first
+      const r = _searchRows()[_searchSel];
+      if (r) jumpToMatch(r.dataset.fileId, input.value, +r.dataset.n);
+    } else if (e.key === 'Escape' && input.value) {
+      e.stopPropagation();                                // first Esc clears, second closes drawer
+      clearSearch();
+    }
+  });
+  document.getElementById('search-results').addEventListener('click', e => {
+    const r = e.target.closest('.search-row');
+    if (r) jumpToMatch(r.dataset.fileId, input.value, +r.dataset.n);
+  });
+  if (/Mac|iPhone|iPad/.test(navigator.platform || '')) document.querySelector('.search-kbd').textContent = '⌘K';
+})();
 
 // ═══════════════════════════════════════════════════════════
 // RENDER TABS
@@ -2691,6 +2923,7 @@ document.addEventListener('keydown', e => {
   if (mod && e.key === 'm') { e.preventDefault(); toggleSplit(); }
   if (mod && e.key === 'w') { e.preventDefault(); if (S.activeTab) closeTab(S.activeTab); }
   if (mod && e.key === 'f') { e.preventDefault(); toggleDrawer(); }
+  if (mod && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); openSearch(); }
   if (e.key === 'Escape' && S.drawerOpen) closeDrawer();
 });
 
@@ -2771,7 +3004,15 @@ function showChangelog() {
 
 const CHANGELOG = [
   {
-    ver: 'V5.6', label: 'Current',
+    ver: 'V5.9', label: 'Current',
+    items: [
+      'Works fully offline: Quill, Marked, Turndown, JSZip, DOMPurify and all fonts are bundled with the app.',
+      'Installable as an app (web app manifest + service worker) when served over https, e.g. GitHub Pages.',
+      'Also opens straight from disk (file://) with no network.',
+    ],
+  },
+  {
+    ver: 'V5.6', label: 'Reading mode',
     items: [
       'Reading mode: book icon locks the editor — no accidental edits, no keyboard popup on mobile.',
       'Toolbar hides in reading mode; a teal top border marks the editor as locked.',
@@ -2925,7 +3166,7 @@ const CHANGELOG = [
       'Quill toolbar: headings, bold, italic, lists, blockquotes, code blocks, links, HR.',
       'Markdown split pane with live two-way sync.',
       'File explorer with folders, drag & drop reorder, and tab bar.',
-      'SRI-hashed CDN dependencies; XSS sanitizer on all markdown input.',
+      'All libraries and fonts bundled locally; installable and works offline; XSS sanitizer on all markdown input.',
     ],
   },
 ];
@@ -2944,6 +3185,18 @@ function init() {
   if ('showDirectoryPicker' in window) {
     document.getElementById('btn-sync').style.display = '';
   }
+
+  registerServiceWorker();
+}
+
+// Offline support: the service worker (sw.js) caches the app shell and ./vendor.
+// Only over http(s) — browsers don't allow service workers on file://, where
+// everything already loads from disk anyway.
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service worker registration failed:', err));
+  });
 }
 
 init();

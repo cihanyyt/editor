@@ -28,6 +28,7 @@ Most documentation tools are either too heavy (full IDEs, npm setups, cloud acco
 - **Font size picker** — choose from 13, 15, 16, 18, or 20 px; updates the editor instantly
 
 ### Organisation
+- **Search across all notes** — the search box at the top of the file drawer (or `⌘/Ctrl + K`) finds text in every note's name and body, including unsaved edits; click a result or use ↑/↓ + Enter to open the note with the match selected
 - **File & folder tree** — create, rename, nest, and delete files and folders
 - **Inline document outline** — expand any file in the tree to see its headings; click a heading to jump the editor (and Markdown pane) directly to that section
 - **Drag & drop reordering** — drag files and folders with three drop zones per row: top edge reorders above, bottom edge reorders below, middle drops inside a folder; moving a folder moves all its contents
@@ -62,13 +63,14 @@ Most documentation tools are either too heavy (full IDEs, npm setups, cloud acco
 | `⌘/Ctrl + E` | Export current file as `.md` |
 | `⌘/Ctrl + W` | Close current tab |
 | `⌘/Ctrl + F` | Toggle file explorer |
-| `Esc` | Close file explorer |
+| `⌘/Ctrl + K` | Search all notes |
+| `Esc` | Clear search, then close file explorer |
 
 ---
 
 ## Tech stack
 
-All dependencies are loaded from CDN — no `npm install` required.
+All dependencies and fonts are bundled in `vendor/` — no `npm install`, no CDN, works with no network.
 
 | Library | Version | Purpose |
 |---|---|---|
@@ -83,15 +85,19 @@ All dependencies are loaded from CDN — no `npm install` required.
 ## Deploy in 60 seconds (GitHub Pages)
 
 1. Fork or create a new GitHub repository.
-2. Add `index.html` to the root.
+2. Add `index.html`, `sw.js`, `manifest.webmanifest`, `vendor/` and `icons/` to the root.
 3. Go to **Settings → Pages**, set source to branch `main`, root `/`.
 4. Your editor is live at `https://<username>.github.io/<repo>` within a minute.
 
 No build pipeline. `git push` = deploy.
 
+## Offline & install
+
+After the first visit the service worker keeps a copy of the app, so it opens with no network. In Chrome/Edge use **Install app** in the address bar; on iOS use **Share → Add to Home Screen**. You can also open `index.html` straight from disk — everything loads locally.
+
 ## Tests
 
-`bash tests/run-tests.sh` runs the regression and XSS suite in headless Chrome/Edge (no npm; needs internet for the CDN libraries). GitHub Actions runs the same suite on every push — results appear on each commit's check and in the run summary.
+`bash tests/run-tests.sh` runs the regression and XSS suite in headless Chrome/Edge (no npm, no network needed). GitHub Actions runs the same suite on every push — results appear on each commit's check and in the run summary.
 
 ---
 
