@@ -3009,6 +3009,27 @@ const CHANGELOG = [
       'Works fully offline: Quill, Marked, Turndown, JSZip, DOMPurify and all fonts are bundled with the app.',
       'Installable as an app (web app manifest + service worker) when served over https, e.g. GitHub Pages.',
       'Also opens straight from disk (file://) with no network.',
+      'Search across all notes: search box at the top of the explorer, or ⌘/Ctrl+K. Click or Enter jumps to the match.',
+      'Folder sync mirrors your folder tree on disk. Renames, moves and deletes now update the disk instead of coming back.',
+      'Imported markdown is sanitised with DOMPurify, so HTML hidden in a note can\'t run scripts.',
+    ],
+  },
+  {
+    ver: 'V5.8', label: 'Design refresh',
+    items: [
+      'Light mode is the default, with a warm cream palette. Better text contrast in dark mode.',
+      'Custom font and size pickers in the navbar replace the native dropdowns.',
+      'Live word count in the Markdown pane header.',
+      'Markdown pane scrolls along with the editor and jumps to headings picked in the explorer.',
+      'Collapse buttons sit right next to their headings and are easier to see.',
+      '==Highlight== is clearly visible again on the light background.',
+    ],
+  },
+  {
+    ver: 'V5.7', label: 'No stored data',
+    items: [
+      'Folder sync no longer remembers the linked folder after a reload. Pick it again with the Sync button.',
+      'The app stores no data in the browser.',
     ],
   },
   {
