@@ -40,6 +40,9 @@
   const payload = id => `<script>top.__pwned.push('${id}')<\/script>`;
   const jsUrl   = id => `javascript:top.__pwned.push('${id}')`;
   const notExecuted = id => assert(!__pwned.includes(id), `payload ${id} EXECUTED`);
+  // An "uploaded file" JSZip can read without a Blob read: in headless Chrome's virtual
+  // time, Blob reads can outlast waitFor and land in the next test.
+  const asUpload = (bytes, name) => Object.assign(bytes, { name, size: bytes.length });
 
   // ═════════════════════════════════════════════════════════════════════════
   // SECURITY — every payload here executed before the DOMPurify fix
@@ -123,8 +126,8 @@
     S.folders.push({ id: 'zdot', name: '..', parentId: null, collapsed: false },
                    { id: 'zsub', name: 'a/../b', parentId: 'zdot', collapsed: false });
     S.files.push({ id: 'zfile', name: 'z.md', folderId: 'zsub', htmlContent: '<p>z</p>', lastModified: 0 });
-    const blob  = await captureExport();
-    const paths = Object.keys((await JSZip.loadAsync(blob)).files);
+    const bytes = await captureExport();
+    const paths = Object.keys((await JSZip.loadAsync(bytes)).files);
     assert(paths.every(p => !p.split('/').some(seg => seg === '..' || seg === '.')), 'traversal segment in ' + paths.join(', '));
     assert(paths.includes('_/a_.._b/z.md'), 'unexpected path: ' + paths.join(', '));
     S.folders = S.folders.filter(f => !f.id.startsWith('z'));
@@ -233,8 +236,8 @@
     S.files   = [{ id: 'r1', name: 'root.md', folderId: null, htmlContent: '<h1>Root</h1>', lastModified: 0 },
                  { id: 'r2', name: 'deep.md', folderId: 'rs', htmlContent: '<p><strong>deep</strong></p>', lastModified: 0 }];
     S.openTabs = []; S.activeTab = null; quill = null;
-    const blob = await captureExport();
-    handleImportWorkspace({ target: { files: [new File([blob], 'ws.zip')], value: '' } });
+    const bytes = await captureExport();
+    handleImportWorkspace({ target: { files: [asUpload(bytes, 'ws.zip')], value: '' } });
     await waitFor(() => S.files.length === 2 && S.files.every(f => !f.id.startsWith('r')));
     const deep = S.files.find(f => f.name === 'deep.md');
     assert(S.files.length === 2 && deep, 'files: ' + S.files.map(f => f.name));
@@ -247,10 +250,205 @@
     const zip = new JSZip();
     zip.file('../../evil.md', 'x');
     zip.file('a/./../b.md', 'y');
-    handleImportWorkspace({ target: { files: [new File([await zip.generateAsync({ type: 'blob' })], 'e.zip')], value: '' } });
+    handleImportWorkspace({ target: { files: [asUpload(await zip.generateAsync({ type: 'uint8array' }), 'e.zip')], value: '' } });
     await waitFor(() => S.files.length === 2 && !S.files.some(f => f.name === 'root.md'));
     assert(S.folders.every(f => f.name !== '..' && f.name !== '.'), 'folders: ' + S.folders.map(f => f.name));
     assert(S.files.map(f => f.name).sort().join() === 'b.md,evil.md', 'files: ' + S.files.map(f => f.name));
+  });
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // LOCAL FOLDER SYNC — runs against an in-memory stand-in for the File System
+  // Access API (FileSystemDirectoryHandle / FileSystemFileHandle subset the app uses)
+  // ═════════════════════════════════════════════════════════════════════════
+  const fsErr = name => new DOMException(name, name);
+  function memFile(name, text = '') {
+    const h = { kind: 'file', name, text,
+      // Plain object, not a File: real Blob reads race headless Chrome's virtual clock
+      async getFile() { return { name, size: h.text.length, text: async () => h.text }; },
+      async createWritable() { let buf = ''; return { write: async s => { buf += s; }, close: async () => { h.text = buf; } }; },
+      async isSameEntry(o) { return o === h; } };
+    return h;
+  }
+  function memDir(name = 'linked') {
+    const kids = new Map();
+    const h = { kind: 'directory', name, kids,
+      async *entries() { for (const e of [...kids]) yield e; },
+      async getDirectoryHandle(n, o = {}) {
+        let c = kids.get(n);
+        if (!c) { if (!o.create) throw fsErr('NotFoundError'); kids.set(n, c = memDir(n)); }
+        if (c.kind !== 'directory') throw fsErr('TypeMismatchError');
+        return c;
+      },
+      async getFileHandle(n, o = {}) {
+        let c = kids.get(n);
+        if (!c) { if (!o.create) throw fsErr('NotFoundError'); kids.set(n, c = memFile(n)); }
+        if (c.kind !== 'file') throw fsErr('TypeMismatchError');
+        return c;
+      },
+      async removeEntry(n, o = {}) {
+        const c = kids.get(n);
+        if (!c) throw fsErr('NotFoundError');
+        if (c.kind === 'directory' && c.kids.size && !o.recursive) throw fsErr('InvalidModificationError');
+        kids.delete(n);
+      },
+      async isSameEntry(o) { return o === h; } };
+    return h;
+  }
+  // Sorted list of every path on the fake disk; directories end in "/"
+  const diskList = (dir, pre = '') => [...dir.kids].flatMap(([n, c]) =>
+    c.kind === 'directory' ? [pre + n + '/', ...diskList(c, pre + n + '/')] : [pre + n]).sort();
+  const diskPut = (dir, path, text) => {
+    const parts = path.split('/'), name = parts.pop();
+    for (const p of parts) { if (!dir.kids.has(p)) dir.kids.set(p, memDir(p)); dir = dir.kids.get(p); }
+    dir.kids.set(name, memFile(name, text));
+  };
+  const diskGet = (dir, path) => path.split('/').reduce((d, p) => d?.kids?.get(p), dir)?.text;
+  // Wait for the debounced full sync that renames/moves/deletes schedule
+  const syncSettled = async () => { await wait(450); await waitFor(() => !_syncAllRunning); };
+  const resetWorkspace = (folders = [], files = []) => {
+    if (_syncActive || _syncHandle) disconnectSync();
+    delete window.FileSystemObserver;            // the real observer rejects our stand-in handles
+    S.folders = folders; S.files = files; S.openTabs = []; S.activeTab = null; quill = null;
+  };
+  const sameList = (got, want) => assert(got.join() === want.join(), 'disk: ' + got.join(' , ') + '\n      want: ' + want.join(' , '));
+  // Answer the app's rename modal the way a user would
+  const answerModal = value => { document.getElementById('_mi').value = value; document.getElementById('_mo').click(); };
+
+  test('sync: folder tree is mirrored into subfolders on disk', async () => {
+    resetWorkspace(
+      [{ id: 'sf1', name: 'Notes', parentId: null, collapsed: false },
+       { id: 'sf2', name: 'Work', parentId: 'sf1', collapsed: false }],
+      [{ id: 's1', name: 'top.md', folderId: null, htmlContent: '<p>top</p>', lastModified: 0 },
+       { id: 's2', name: 'plan.md', folderId: 'sf2', htmlContent: '<p>plan</p>', lastModified: 0 },
+       { id: 's3', name: 'top.md', folderId: 'sf1', htmlContent: '<p>other top</p>', lastModified: 0 }]);
+    const disk = memDir();
+    await connectSync(disk);
+    sameList(diskList(disk), ['Notes/', 'Notes/Work/', 'Notes/Work/plan.md', 'Notes/top.md', 'top.md']);
+    assert(diskGet(disk, 'Notes/Work/plan.md') === 'plan', 'content: ' + diskGet(disk, 'Notes/Work/plan.md'));
+    assert(diskGet(disk, 'Notes/top.md') === 'other top', 'same name in another folder was overwritten');
+    disconnectSync();
+  });
+
+  test('sync: connecting imports subfolders as folders', async () => {
+    resetWorkspace();
+    const disk = memDir();
+    diskPut(disk, 'a.md', '# A');
+    diskPut(disk, 'Projects/Q1/b.md', '# B');
+    diskPut(disk, '.obsidian/skip.md', 'hidden');
+    diskPut(disk, 'Projects/notes.txt', 'not markdown');
+    await connectSync(disk);
+    const b = S.files.find(f => f.name === 'b.md');
+    assert(S.files.length === 2 && b, 'files: ' + S.files.map(f => f.name));
+    assert(folderPath(b.folderId) === 'Projects / Q1', 'b.md folder: ' + folderPath(b.folderId));
+    await syncAllFiles();
+    sameList(diskList(disk), ['.obsidian/', '.obsidian/skip.md', 'Projects/', 'Projects/Q1/', 'Projects/Q1/b.md', 'Projects/notes.txt', 'a.md']);
+    assert(S.files.length === 2, 'scan duplicated files: ' + S.files.map(f => f.name));
+    disconnectSync();
+  });
+
+  test('sync: renaming a file renames it on disk and it is not re-imported', async () => {
+    resetWorkspace([], [{ id: 's1', name: 'old.md', folderId: null, htmlContent: '<p>keep me</p>', lastModified: 0 }]);
+    const disk = memDir();
+    await connectSync(disk);
+    promptRenameFile('s1'); answerModal('new');
+    await syncSettled();
+    sameList(diskList(disk), ['new.md']);
+    assert(diskGet(disk, 'new.md') === 'keep me', 'content: ' + diskGet(disk, 'new.md'));
+    await syncAllFiles();                       // the 60 s poll: scans for "new" files
+    assert(S.files.map(f => f.name).join() === 'new.md', 'files: ' + S.files.map(f => f.name));
+    disconnectSync();
+  });
+
+  test('sync: deleting a file deletes it on disk and it stays deleted', async () => {
+    resetWorkspace([], [{ id: 's1', name: 'a.md', folderId: null, htmlContent: '<p>a</p>', lastModified: 0 },
+                        { id: 's2', name: 'b.md', folderId: null, htmlContent: '<p>b</p>', lastModified: 0 }]);
+    const disk = memDir();
+    await connectSync(disk);
+    deleteFile('s1');
+    // Even before the removal reaches disk, an inbound scan must not bring it back
+    await _importNewFilesFromFolder();
+    assert(!S.files.some(f => f.name === 'a.md'), 'deleted file was re-imported before removal');
+    await syncSettled();
+    sameList(diskList(disk), ['b.md']);
+    await syncAllFiles();
+    assert(S.files.map(f => f.name).join() === 'b.md', 'files: ' + S.files.map(f => f.name));
+    disconnectSync();
+  });
+
+  test('sync: deleting a folder removes its files and empty directories only', async () => {
+    resetWorkspace(
+      [{ id: 'sf1', name: 'Old', parentId: null, collapsed: false },
+       { id: 'sf2', name: 'Deep', parentId: 'sf1', collapsed: false },
+       { id: 'sf3', name: 'Keep', parentId: null, collapsed: false }],
+      [{ id: 's1', name: 'x.md', folderId: 'sf1', htmlContent: '<p>x</p>', lastModified: 0 },
+       { id: 's2', name: 'y.md', folderId: 'sf2', htmlContent: '<p>y</p>', lastModified: 0 },
+       { id: 's3', name: 'z.md', folderId: 'sf3', htmlContent: '<p>z</p>', lastModified: 0 }]);
+    const disk = memDir();
+    await connectSync(disk);
+    diskPut(disk, 'Keep/photo.png', 'not ours');   // a user file next to a synced one
+    deleteFolder('sf1');
+    deleteFile('s3');
+    await syncSettled();
+    sameList(diskList(disk), ['Keep/', 'Keep/photo.png']);
+    disconnectSync();
+  });
+
+  test('sync: moving a file or renaming a folder moves it on disk', async () => {
+    resetWorkspace(
+      [{ id: 'sf1', name: 'A', parentId: null, collapsed: false },
+       { id: 'sf2', name: 'B', parentId: null, collapsed: false }],
+      [{ id: 's1', name: 'n.md', folderId: 'sf1', htmlContent: '<p>n</p>', lastModified: 0 },
+       { id: 's2', name: 'm.md', folderId: 'sf2', htmlContent: '<p>m</p>', lastModified: 0 }]);
+    const disk = memDir();
+    await connectSync(disk);
+    moveItem('file', 's1', 'file', 's2', 'sf2', false); scheduleSyncAll();   // = drag n.md under m.md
+    await syncSettled();
+    sameList(diskList(disk), ['B/', 'B/m.md', 'B/n.md']);
+    promptRenameFolder('sf2'); answerModal('C');
+    await syncSettled();
+    sameList(diskList(disk), ['C/', 'C/m.md', 'C/n.md']);
+    await syncAllFiles();
+    assert(S.files.length === 2 && S.folders.length === 2, 'scan re-imported: ' + S.files.map(f => f.name) + ' / ' + S.folders.map(f => f.name));
+    disconnectSync();
+  });
+
+  test('sync: swapping two file names keeps both files', async () => {
+    resetWorkspace([], [{ id: 's1', name: 'one.md', folderId: null, htmlContent: '<p>first</p>', lastModified: 0 },
+                        { id: 's2', name: 'two.md', folderId: null, htmlContent: '<p>second</p>', lastModified: 0 }]);
+    const disk = memDir();
+    await connectSync(disk);
+    getFile('s1').name = 'tmp.md'; getFile('s2').name = 'one.md'; getFile('s1').name = 'two.md';
+    await syncAllFiles();
+    sameList(diskList(disk), ['one.md', 'two.md']);
+    assert(diskGet(disk, 'one.md') === 'second' && diskGet(disk, 'two.md') === 'first',
+      'one.md=' + diskGet(disk, 'one.md') + ' two.md=' + diskGet(disk, 'two.md'));
+    disconnectSync();
+  });
+
+  test('sync: a new file added on disk in a subfolder is imported once', async () => {
+    resetWorkspace();
+    const disk = memDir();
+    await connectSync(disk);
+    diskPut(disk, 'Inbox/idea.md', 'idea');
+    await syncAllFiles();
+    await syncAllFiles();
+    const idea = S.files.filter(f => f.name === 'idea.md');
+    assert(idea.length === 1 && folderPath(idea[0].folderId) === 'Inbox', 'files: ' + S.files.map(f => folderPath(f.folderId) + '/' + f.name));
+    disconnectSync();
+  });
+
+  test('sync: re-linking the same folder keeps the disk content of matching files', async () => {
+    resetWorkspace([], [{ id: 's1', name: 'a.md', folderId: null, htmlContent: '<p>v1</p>', lastModified: 0 },
+                        { id: 's2', name: 'b.md', folderId: null, htmlContent: '<p>b</p>', lastModified: 0 }]);
+    const disk = memDir();
+    await connectSync(disk);
+    _syncActive = false;                         // = permission lost; button shows "reconnect"
+    disk.kids.get('a.md').text = 'v2 edited elsewhere';
+    await connectSync(disk);
+    await wait(100);
+    assert(diskGet(disk, 'a.md') === 'v2 edited elsewhere', 'a.md on disk: ' + JSON.stringify(diskGet(disk, 'a.md')));
+    assert(diskGet(disk, 'b.md') === 'b', 'b.md on disk: ' + JSON.stringify(diskGet(disk, 'b.md')));
+    disconnectSync();
   });
 
   // ═════════════════════════════════════════════════════════════════════════
@@ -349,12 +547,14 @@
 
   test('no uncaught errors during the run', () => assert(errors.length === 0, errors.join(' | ')));
 
-  // Capture the blob exportWorkspace() would download, without triggering a download.
+  // Capture the zip exportWorkspace() would download, without triggering a download.
+  // Returned as bytes, not a Blob (see asUpload).
   async function captureExport() {
-    const realDl = window.dl;
+    const realDl = window.dl, realGen = JSZip.prototype.generateAsync;
     try {
-      return await new Promise(res => { window.dl = (_name, blob) => res(blob); exportWorkspace(); });
-    } finally { window.dl = realDl; }
+      JSZip.prototype.generateAsync = function (opts) { return realGen.call(this, { ...opts, type: 'uint8array' }); };
+      return await new Promise(res => { window.dl = (_name, bytes) => res(bytes); exportWorkspace(); });
+    } finally { window.dl = realDl; JSZip.prototype.generateAsync = realGen; }
   }
 
   // ── Runner ───────────────────────────────────────────────────────────────
