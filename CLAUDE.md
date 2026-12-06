@@ -92,6 +92,8 @@ Nothing is persisted to localStorage — workspace lives in memory and is export
 
 **Ctrl+click links.** A delegated `click` listener on `#editor-pane` (which is never torn down) intercepts clicks where `e.ctrlKey || e.metaKey` is true and the target is inside an `<a href>`. It reads the raw `href` attribute (not `a.href`) to avoid the browser resolving protocol-less values like `www.google.com` as relative paths against the page base URL. If no URL scheme is detected (regex `/^[a-z][a-z\d+\-.]*:/i`), `https://` is prepended before calling `window.open`. Do not use `a.href` (the DOM property) here — it always returns an absolute URL resolved against the page origin.
 
+**Search across notes.** `#drawer-search` (input `#search-input`) sits between `#drawer-header` and `#file-tree`. A non-empty query adds `.searching` to `#drawer`, which hides `#file-tree` and shows `#search-results`. `searchNotes(q)` is pure (case-insensitive substring over names + `getFileText(file)`); `getFileText` reads the active note via `getCleanHTML()` **without** `flushContent()` (so searching never bumps `lastModified`), searches `_srcMd` directly for not-yet-converted imports, and caches text against the exact HTML string. Results are built with text nodes only — never `innerHTML` — because names and note text are untrusted. `jumpToMatch(fileId, q, n)` opens the note and selects the n-th occurrence in `quill.getText()`; text Quill keeps outside its model (tables) falls back to scrolling to the matching element. `openSearch()` is bound to `⌘/Ctrl+K`.
+
 ### Drag & drop (file tree)
 - `applyDrag(row, type, id)` — makes a row draggable, sets `drag.type` / `drag.id` on dragstart
 - `applyFolderDrop(row, folderId)` — handles all interactions when hovering over a folder row using **three vertical zones**: top 25% → `drop-above` (reorder before folder), middle 50% → `drop-into` (move inside folder), bottom 25% → `drop-below` (reorder after folder). Drop into moves the item into the folder; drop above/below reorders among siblings using `moveItem` for folder→folder, or changes `folderId` to the target folder's parent for file→folder.
@@ -130,7 +132,8 @@ Run `bash tests/run-tests.sh` before pushing (needs internet for the CDN libs; n
 | `⌘/Ctrl + M` | Toggle markdown split view |
 | `⌘/Ctrl + W` | Close current tab |
 | `⌘/Ctrl + F` | Toggle file explorer drawer |
-| `Esc` | Close file explorer drawer |
+| `⌘/Ctrl + K` | Search all notes (opens drawer, focuses `#search-input`) |
+| `Esc` | Clear search query, then close file explorer drawer |
 
 ## Deployment
 

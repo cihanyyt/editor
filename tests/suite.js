@@ -253,6 +253,100 @@
     assert(S.files.map(f => f.name).sort().join() === 'b.md,evil.md', 'files: ' + S.files.map(f => f.name));
   });
 
+  // ═════════════════════════════════════════════════════════════════════════
+  // SEARCH ACROSS NOTES (drawer box + Ctrl/Cmd+K)
+  // ═════════════════════════════════════════════════════════════════════════
+  const searchBox = () => document.getElementById('search-input');
+  const key = (el, k, mods = {}) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods }));
+  const addNote = (name, md, extra = {}) => {          // a closed note, not opened in a tab
+    const f = { id: 'srch' + (++seq), name, folderId: null, htmlContent: mdToHtml(md), lastModified: 0, ...extra };
+    S.files.push(f); return f;
+  };
+  const typeSearch = q => { searchBox().value = q; renderSearch(); };
+  const selected = () => { const r = quill.getSelection(); return r && quill.getText(r.index, r.length); };
+
+  test('search: finds text in closed notes and in note names, names ranked first', () => {
+    const body = addNote('notes.md', '# Trip\n\nWe saw a quokkaxyz on the island.');
+    const named = addNote('quokkaxyz-facts.md', 'nothing here');
+    addNote('other.md', 'unrelated');
+    const r = searchNotes('QUOKKAXYZ');
+    assert(r.length === 2, 'expected 2 results, got ' + r.length);
+    assert(r[0].file === named && r[0].nameHit, 'name match should rank first');
+    assert(r[1].file === body && r[1].count === 1, 'body match missing');
+    assert(r[1].hits[0].match.toLowerCase() === 'quokkaxyz' && r[1].hits[0].before.includes('saw a'), 'bad snippet: ' + JSON.stringify(r[1].hits[0]));
+  });
+
+  test('search: finds unsaved edits in the open note without bumping lastModified', async () => {
+    const f = openStored('<p>start</p>');
+    quill.insertText(quill.getLength() - 1, ' wombatqq', 'user');
+    f.lastModified = 123;
+    const r = searchNotes('wombatqq');
+    assert(r.length === 1 && r[0].file === f, 'open-note edit not found');
+    assert(f.lastModified === 123, 'search changed lastModified');
+  });
+
+  test('search: notes imported but not yet opened (lazy markdown) are searchable', () => {
+    const f = addNote('lazy.md', '', { _srcMd: 'deep inside: platypusqq' });
+    const r = searchNotes('platypusqq');
+    assert(r.length === 1 && r[0].file === f, 'lazy note not found');
+    assert(f._srcMd !== undefined, 'search should not force markdown conversion');
+  });
+
+  test('search: Ctrl+K and Cmd+K open the drawer and focus the search box', async () => {
+    openStored('<p>x</p>');
+    closeDrawer(); quill.focus();
+    key(quill.root, 'k', { ctrlKey: true });
+    assert(S.drawerOpen, 'Ctrl+K did not open drawer');
+    assert(document.activeElement === searchBox(), 'Ctrl+K did not focus search box');
+    closeDrawer(); quill.focus();
+    key(quill.root, 'k', { metaKey: true });
+    assert(S.drawerOpen && document.activeElement === searchBox(), 'Cmd+K did not open search');
+  });
+
+  test('search: Enter on a hit opens that note and selects the right occurrence', async () => {
+    const f = addNote('jump.md', 'first echidnazz here\n\nsecond Echidnazz there\n\nthird echidnazz');
+    typeSearch('echidnazz');
+    const rows = Array.from(document.querySelectorAll('#search-results .search-hit'));
+    assert(rows.length === 3, 'expected 3 hit rows, got ' + rows.length);
+    key(searchBox(), 'ArrowDown');                     // header → 1st hit
+    key(searchBox(), 'ArrowDown');                     // → 2nd hit
+    key(searchBox(), 'Enter');
+    await wait(50);
+    assert(S.activeTab === f.id, 'Enter did not open the note');
+    const sel = quill.getSelection();
+    assert(selected() === 'Echidnazz', 'selection is ' + JSON.stringify(selected()));
+    assert(quill.getText(0, sel.index).includes('second'), 'jumped to the wrong occurrence');
+  });
+
+  test('search: clicking a hit jumps to it', async () => {
+    const f = addNote('click.md', 'alpha\n\nbeta numbatqq gamma');
+    typeSearch('numbatqq');
+    document.querySelector('#search-results .search-hit').click();
+    await wait(50);
+    assert(S.activeTab === f.id && selected() === 'numbatqq', 'click did not jump to match');
+  });
+
+  test('search: no matches message, Esc clears, tree comes back', () => {
+    openSearch();
+    typeSearch('zzz-nothing-matches-zzz');
+    assert(document.getElementById('drawer').classList.contains('searching'), 'results not shown');
+    assert(document.querySelector('#search-results .search-empty'), 'no "No matches" message');
+    key(searchBox(), 'Escape');
+    assert(searchBox().value === '', 'Esc did not clear the query');
+    assert(S.drawerOpen, 'first Esc should not close the drawer');
+    assert(!document.getElementById('drawer').classList.contains('searching'), 'tree not restored');
+  });
+
+  test('xss: note names and text render as plain text in search results', async () => {
+    addNote(`<img src=x onerror="top.__pwned.push('S20')">kiwiqq.md`, '');
+    addNote('safe.md', `\`<img src=x onerror="top.__pwned.push('S21')">\` kiwiqq`);
+    typeSearch('kiwiqq');
+    await wait(300);
+    assert(!document.querySelector('#search-results img'), 'markup rendered in results');
+    notExecuted('S20'); notExecuted('S21');
+    clearSearch();
+  });
+
   test('no uncaught errors during the run', () => assert(errors.length === 0, errors.join(' | ')));
 
   // Capture the blob exportWorkspace() would download, without triggering a download.
