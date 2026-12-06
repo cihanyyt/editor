@@ -2921,7 +2921,9 @@ function openRowMenu(type, id, at) {
       items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
     }
   };
-  const onScroll = e => { if (!menu.contains(e.target)) closeRowMenu(); };
+  // Only scrolling the tree (or the page) moves the row away from the menu. Other
+  // scrolls (tab bar scrollIntoView, the editor) must not close it.
+  const onScroll = e => { if (e.target === document || e.target.id === 'file-tree') closeRowMenu(); };
   setTimeout(() => document.addEventListener('pointerdown', onDown, true), 0);
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('scroll', onScroll, true);

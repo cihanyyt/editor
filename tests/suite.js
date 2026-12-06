@@ -665,12 +665,21 @@
     rowFor('todo.md').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
     assert(document.querySelector('.row-menu')?.dataset.id === 'mb', 'right-click menu missing');
     closeRowMenu();
+    // If the menu closes early, report what closed it
+    const closedBy = [], realClose = window.closeRowMenu;
+    window.closeRowMenu = () => { closedBy.push((new Error().stack || '').split('\n').slice(2, 4).join(' < ').trim()); realClose(); };
+    const realScroll = [];
+    const logScroll = e => realScroll.push(e.target.id || e.target.className || e.target.nodeName);
+    document.addEventListener('scroll', logScroll, true);
+    try {
     const row = rowFor('todo.md');
     row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: 30, clientY: 30 }));
     await wait(LONG_PRESS_MS + 150);
+    assert(document.querySelector('.row-menu')?.dataset.id === 'mb', 'long press did not open the menu; closed by: ' + closedBy.join(' | ') + '; scrolls: ' + realScroll.join());
     row.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
     row.click();                                         // the click a finger release produces
-    assert(document.querySelector('.row-menu')?.dataset.id === 'mb', 'long press menu missing or closed by the release');
+    assert(document.querySelector('.row-menu')?.dataset.id === 'mb', 'the finger release closed the menu; closed by: ' + closedBy.join(' | '));
+    } finally { window.closeRowMenu = realClose; document.removeEventListener('scroll', logScroll, true); }
     assert(S.activeTab !== 'mb', 'long press also opened the note');
     closeRowMenu();
     rowFor('todo.md').click();                           // the next plain tap opens it again
