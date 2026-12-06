@@ -28,6 +28,7 @@ Most documentation tools are either too heavy (full IDEs, npm setups, cloud acco
 - **Font size picker** — choose from 13, 15, 16, 18, or 20 px; updates the editor instantly
 
 ### Organisation
+- **Search across all notes** — the search box at the top of the file drawer (or `⌘/Ctrl + K`) finds text in every note's name and body, including unsaved edits; click a result or use ↑/↓ + Enter to open the note with the match selected
 - **File & folder tree** — create, rename, nest, and delete files and folders
 - **Inline document outline** — expand any file in the tree to see its headings; click a heading to jump the editor (and Markdown pane) directly to that section
 - **Drag & drop reordering** — drag files and folders with three drop zones per row: top edge reorders above, bottom edge reorders below, middle drops inside a folder; moving a folder moves all its contents
@@ -62,7 +63,8 @@ Most documentation tools are either too heavy (full IDEs, npm setups, cloud acco
 | `⌘/Ctrl + E` | Export current file as `.md` |
 | `⌘/Ctrl + W` | Close current tab |
 | `⌘/Ctrl + F` | Toggle file explorer |
-| `Esc` | Close file explorer |
+| `⌘/Ctrl + K` | Search all notes |
+| `Esc` | Clear search, then close file explorer |
 
 ---
 
