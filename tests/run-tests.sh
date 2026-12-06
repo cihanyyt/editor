@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs tests/suite.js against index.html (or the file given as $1) in headless Chrome/Edge.
 # Exit codes: 0 = all passed, 1 = test failures, 2 = environment problem.
-# Needs internet access (dependencies load from cdnjs).
+# Runs fully offline: dependencies are vendored in ./vendor, and Chrome's DNS is
+# blocked during the run so any stray network dependency makes the suite fail.
 set -u
 cd "$(dirname "$0")/.."
 
@@ -27,6 +28,19 @@ winpath() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$
 
 APP="${1:-index.html}"
 [ -f "$APP" ] || { echo "No such file: $APP" >&2; exit 2; }
+# Offline checks (static): no external scripts/styles, and sw.js precaches every
+# vendored file so an installed copy works with no network.
+STATIC_FAIL=0
+if grep -nE '<(script|link)[^>]+(src|href)="(https?:)?//' "$APP" | grep -v 'rel="preconnect"'; then
+  echo "FAIL offline: $APP loads the resources above from the network"; STATIC_FAIL=1
+fi
+for f in $(find vendor icons -type f ! -path 'vendor/licenses/*' ! -name 'README.md' | sort); do
+  grep -q "'$f'" sw.js || { echo "FAIL offline: sw.js PRECACHE is missing '$f'"; STATIC_FAIL=1; }
+done
+for f in $(grep -oE "'(vendor|icons)/[^']+'" sw.js | tr -d "'"); do
+  [ -f "$f" ] || { echo "FAIL offline: sw.js PRECACHE lists missing file '$f'"; STATIC_FAIL=1; }
+done
+
 BUILD=".test-build.html"
 PROFILE=$(mktemp -d)
 trap 'rm -rf "$BUILD" "$PROFILE"' EXIT
@@ -39,6 +53,7 @@ ROOT=$(winpath "$PWD")   # C:/… on Windows, /home/… on Linux/macOS
 OUT=$("$BROWSER" --headless=new --disable-gpu --no-first-run ${CI:+--no-sandbox} \
   --user-data-dir="$(winpath "$PROFILE")" \
   --allow-file-access-from-files \
+  --host-resolver-rules="MAP * ~NOTFOUND" \
   --virtual-time-budget=60000 \
   --dump-dom "file:///${ROOT#/}/$BUILD" 2>/dev/null)
 
@@ -50,5 +65,6 @@ RESULTS=$(printf '%s\n' "$RESULTS" | sed 's/&lt;/</g; s/&gt;/>/g; s/&quot;/"/g; 
 echo "$RESULTS"
 
 echo "$RESULTS" | grep -q '^RESULT: ERROR' && exit 2
+[ "$STATIC_FAIL" = 1 ] && exit 1
 echo "$RESULTS" | grep -q '^RESULT: .* 0 failed' && exit 0
 exit 1

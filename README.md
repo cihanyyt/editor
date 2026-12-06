@@ -68,7 +68,7 @@ Most documentation tools are either too heavy (full IDEs, npm setups, cloud acco
 
 ## Tech stack
 
-All dependencies are loaded from CDN — no `npm install` required.
+All dependencies and fonts are bundled in `vendor/` — no `npm install`, no CDN, works with no network.
 
 | Library | Version | Purpose |
 |---|---|---|
@@ -83,15 +83,19 @@ All dependencies are loaded from CDN — no `npm install` required.
 ## Deploy in 60 seconds (GitHub Pages)
 
 1. Fork or create a new GitHub repository.
-2. Add `index.html` to the root.
+2. Add `index.html`, `sw.js`, `manifest.webmanifest`, `vendor/` and `icons/` to the root.
 3. Go to **Settings → Pages**, set source to branch `main`, root `/`.
 4. Your editor is live at `https://<username>.github.io/<repo>` within a minute.
 
 No build pipeline. `git push` = deploy.
 
+## Offline & install
+
+After the first visit the service worker keeps a copy of the app, so it opens with no network. In Chrome/Edge use **Install app** in the address bar; on iOS use **Share → Add to Home Screen**. You can also open `index.html` straight from disk — everything loads locally.
+
 ## Tests
 
-`bash tests/run-tests.sh` runs the regression and XSS suite in headless Chrome/Edge (no npm; needs internet for the CDN libraries). GitHub Actions runs the same suite on every push — results appear on each commit's check and in the run summary.
+`bash tests/run-tests.sh` runs the regression and XSS suite in headless Chrome/Edge (no npm, no network needed). GitHub Actions runs the same suite on every push — results appear on each commit's check and in the run summary.
 
 ---
 
