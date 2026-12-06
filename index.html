@@ -4,17 +4,19 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="referrer" content="no-referrer">
-<title>editorapp V5.8</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="preconnect" href="https://cdnjs.cloudflare.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@300;400;500;600&family=Merriweather:wght@400;700&family=Syne:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link href="https://cdnjs.cloudflare.com/ajax/libs/quill/1.3.7/quill.snow.min.css" rel="stylesheet" integrity="sha512-/FHUK/LsH78K9XTqsR9hbzr21J8B8RwHR/r8Jv9fzry6NVAOVIGFKQCNINsbhK7a1xubVu2r5QZcz2T9cKpubw==" crossorigin="anonymous">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/quill/1.3.7/quill.min.js" integrity="sha512-P2W2rr8ikUPfa31PLBo5bcBQrsa+TNj8jiKadtaIrHQGMo6hQM6RdPjQYxlNguwHz8AwSQ28VkBK6kHBLgd/8g==" crossorigin="anonymous"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js" integrity="sha512-pmjEJQ7CveksANaAKdCJZMig7eAcCFFzE1b5XnlnxdB/vU3AOStJ5SF7w4tFuqskuU31ETnAaWTYRQOYg2WHKw==" crossorigin="anonymous"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/turndown/7.1.2/turndown.min.js" integrity="sha512-7V0hFVI06CJbkXSOgZtdqg40iSPxK+a9nEehUcp299C0elYdeNG+w7ceJ1Ko6WPrLjERkC5pnriiylQWM9Vnpg==" crossorigin="anonymous"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha512-XMVd28F1oH/O71fzwBnV7HucLxVwtxf26XV8P4wPk26EDxuGZ91N8bsOttmnomcCD3CS5ZMRL50H0GgOHvegtg==" crossorigin="anonymous"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.4.16/purify.min.js" integrity="sha512-flQmhkXNRQ3iUfvtdCobtpMjCb6kE+zLnTiAulAQJ3WykVfy84JvCMOo6vhwWXHTXjR25h9Zj+LyGFRWKjRoag==" crossorigin="anonymous"></script>
+<title>editorapp V5.9</title>
+<meta name="theme-color" content="#f5f3ee">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<!-- All dependencies are vendored in ./vendor so the app runs with no network (see vendor/README.md) -->
+<link href="vendor/fonts/fonts.css" rel="stylesheet">
+<link href="vendor/quill.snow.css" rel="stylesheet">
+<script src="vendor/quill.min.js"></script>
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/turndown.js"></script>
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/purify.min.js"></script>
 
 <style>
 /* ─── RESET & TOKENS ─────────────────────────────────────── */
@@ -971,7 +973,7 @@ body.reading-mode .ql-container { border-top: 2px solid var(--c-accent) !importa
 // ═══════════════════════════════════════════════════════════
 // STATE
 // ═══════════════════════════════════════════════════════════
-const APP_VERSION = 'V5.8';
+const APP_VERSION = 'V5.9';
 // Markdown files in the repo root to load automatically on startup.
 // Adjust this list to match the .md files alongside index.html.
 const PRELOAD_FILES = [];   // no files auto-loaded on startup — terminal welcome shown instead
@@ -1834,6 +1836,8 @@ function applyTheme() {
     // Moon icon — click to go dark
     icon.innerHTML = '<path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>';
   }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = getComputedStyle(document.documentElement).getPropertyValue('--c-base').trim();
 }
 function toggleTheme() { _isDark = !_isDark; applyTheme(); }
 
@@ -2846,7 +2850,15 @@ function showChangelog() {
 
 const CHANGELOG = [
   {
-    ver: 'V5.6', label: 'Current',
+    ver: 'V5.9', label: 'Current',
+    items: [
+      'Works fully offline: Quill, Marked, Turndown, JSZip, DOMPurify and all fonts are bundled with the app.',
+      'Installable as an app (web app manifest + service worker) when served over https, e.g. GitHub Pages.',
+      'Also opens straight from disk (file://) with no network.',
+    ],
+  },
+  {
+    ver: 'V5.6', label: 'Reading mode',
     items: [
       'Reading mode: book icon locks the editor — no accidental edits, no keyboard popup on mobile.',
       'Toolbar hides in reading mode; a teal top border marks the editor as locked.',
@@ -3000,7 +3012,7 @@ const CHANGELOG = [
       'Quill toolbar: headings, bold, italic, lists, blockquotes, code blocks, links, HR.',
       'Markdown split pane with live two-way sync.',
       'File explorer with folders, drag & drop reorder, and tab bar.',
-      'SRI-hashed CDN dependencies; XSS sanitizer on all markdown input.',
+      'All libraries and fonts bundled locally; installable and works offline; XSS sanitizer on all markdown input.',
     ],
   },
 ];
@@ -3019,6 +3031,18 @@ function init() {
   if ('showDirectoryPicker' in window) {
     document.getElementById('btn-sync').style.display = '';
   }
+
+  registerServiceWorker();
+}
+
+// Offline support: the service worker (sw.js) caches the app shell and ./vendor.
+// Only over http(s) — browsers don't allow service workers on file://, where
+// everything already loads from disk anyway.
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service worker registration failed:', err));
+  });
 }
 
 init();

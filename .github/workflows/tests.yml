@@ -25,7 +25,7 @@ jobs:
           case $code in
             0) title='✅ All tests passed' ;;
             1) title='❌ Tests failed' ;;
-            *) title='⚠️ Test environment problem (browser or CDN)' ;;
+            *) title='⚠️ Test environment problem (browser missing or page failed to load)' ;;
           esac
           {
             echo "## $title"

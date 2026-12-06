@@ -1,8 +1,8 @@
 # Editor
 
-A single-file, mobile-first documentation editor. The **entire application lives in `index.html`** — no build step, no bundler, no npm install. Deploy by dropping the file into any static host.
+A single-file, mobile-first documentation editor. The **entire application lives in `index.html`** — no build step, no bundler, no npm install. It works fully offline: libraries and fonts are vendored in `vendor/`, and `sw.js` + `manifest.webmanifest` make it an installable PWA. Deploy by copying the folder (`index.html`, `sw.js`, `manifest.webmanifest`, `vendor/`, `icons/`) to any static host.
 
-## Stack (all loaded from CDN)
+## Stack (all vendored in `vendor/`, see `vendor/README.md`)
 
 | Library | Version | Purpose |
 |---|---|---|
@@ -106,6 +106,10 @@ Nothing is persisted to localStorage — workspace lives in memory and is export
 ```
 editorapp/
 ├── index.html      ← entire application
+├── sw.js           ← service worker: precaches app + vendor/ for offline use
+├── manifest.webmanifest ← PWA manifest (install as app)
+├── icons/          ← app icons (svg + png 192/512 + maskable)
+├── vendor/         ← Quill, Marked, Turndown, JSZip, DOMPurify, fonts (unmodified copies + licences)
 ├── tests/
 │   ├── suite.js      ← regression + XSS tests (injected into a copy of index.html)
 │   └── run-tests.sh  ← runs the suite in headless Chrome/Edge
@@ -115,7 +119,7 @@ editorapp/
 
 ## Testing
 
-Run `bash tests/run-tests.sh` before pushing (needs internet for the CDN libs; no npm). It copies `index.html` to `.test-build.html` with `tests/suite.js` injected after the app script, runs headless Chrome with `--dump-dom`, and prints PASS/FAIL per test. Exit: `0` pass, `1` failures, `2` environment problem (no browser, CDN unreachable). `bash tests/run-tests.sh some-other.html` tests another copy, e.g. `git show HEAD:index.html > old.html` to compare.
+Run `bash tests/run-tests.sh` before pushing (no npm, no network: Chrome's DNS is blocked during the run, so any stray network dependency fails the suite). It copies `index.html` to `.test-build.html` with `tests/suite.js` injected after the app script, runs headless Chrome with `--dump-dom`, and prints PASS/FAIL per test. Exit: `0` pass, `1` failures, `2` environment problem (no browser, page failed to load). Before the browser run it also statically checks that `index.html` loads nothing from `http(s)://` and that `sw.js` `PRECACHE` lists every file in `vendor/` and `icons/` (and nothing missing). `bash tests/run-tests.sh some-other.html` tests another copy, e.g. `git show HEAD:index.html > old.html` to compare.
 
 - Tests are white-box: they call app globals (`openFile`, `mdToHtml`, `S`, `quill`, …). Renaming those means updating the suite.
 - Exploit payloads call `top.__pwned.push(id)`; a security test fails if its id appears.
@@ -149,7 +153,7 @@ No build step. `git push` to `main` = deploy. GitHub Actions (`.github/workflows
 | Inter | `'Inter', sans-serif` | Sans-serif option — modern, readable |
 | Merriweather | `'Merriweather', serif` | Serif option for long-form reading |
 
-All three are loaded from Google Fonts. Syne remains the UI font (`--f-ui`).
+All four (incl. Syne, the UI font `--f-ui`) are self-hosted from `vendor/fonts/` (`fonts.css` + woff2, all Google Fonts subsets).
 
 ## Known quirks & things to watch
 
@@ -167,4 +171,5 @@ All three are loaded from Google Fonts. Syne remains the UI font (`--f-ui`).
 - Protocol-less link values (`www.example.com`) stored by Quill must be opened using the raw `getAttribute('href')` + scheme-prefix logic, not `a.href` (DOM property). Using `a.href` resolves them as relative paths against the page's base URL and sends the user to the wrong location.
 - Light mode is the default. `:root` holds light colours; `html[data-theme="dark"]` overrides them. The `_isDark` JS flag starts as `false`. Swapping back to dark-default requires changing all three in tandem.
 - Scrollbars are hidden globally via `* { scrollbar-width: none }` + `*::-webkit-scrollbar { display: none }`. Do not add per-element scrollbar rules — they are superseded by the global rule and create maintenance noise.
+- **Offline / service worker.** No `<script>`/`<link>` may point at a CDN — vendor it instead and add it to `PRECACHE` in `sw.js`. Navigations are network-first (3s timeout, falls back to cached `index.html`), everything else same-origin is cache-first, so **bump `CACHE` in `sw.js` whenever a vendor/icon file changes** or installed copies keep the old one. `index.html` itself doesn't need a bump. `registerServiceWorker()` only runs on `http(s):` — `file://` can't use service workers but already loads everything from disk.
 - `showLeaveWarning()` provides a custom "Export Workspace" modal for programmatic triggers (e.g. future keyboard shortcuts). It is distinct from the `beforeunload` native dialog and must not be called inside a `beforeunload` handler.
