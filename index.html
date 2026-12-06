@@ -568,6 +568,53 @@ body.drawer-open #drawer { width: var(--sb-w); }
 .row-name  { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-actions { display: none; gap: 1px; }
 .tree-row:hover .row-actions { display: flex; }
+.tree-row { -webkit-touch-callout: none; }
+.icon-btn.row-more { font-size: 15px; font-weight: 700; letter-spacing: 0.5px; }
+/* Touch screens have no hover: always show the "⋯" menu button, hide the hover icons */
+@media (hover: none) {
+  .row-actions { display: flex; }
+  .row-actions .icon-btn:not(.row-more) { display: none; }
+  .icon-btn.row-more { width: 34px; height: 34px; }
+}
+
+/* Row menu ("⋯", right-click, long press) */
+.row-menu {
+  position: fixed; z-index: 998; min-width: 176px; max-width: 260px;
+  background: var(--c-surface); border: 1px solid var(--c-border-hi);
+  border-radius: 10px; padding: 4px;
+  display: flex; flex-direction: column; gap: 1px;
+  box-shadow: 0 8px 28px rgba(0,0,0,0.18);
+  animation: row-menu-in 0.12s ease-out;
+}
+@keyframes row-menu-in { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } }
+.row-menu-title {
+  padding: 6px 11px 5px; font-family: var(--f-mono); font-size: 10px; color: var(--c-text3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.row-menu-item, .move-item {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; text-align: left; padding: 9px 11px; min-height: 36px;
+  border: none; background: transparent; border-radius: 7px;
+  font-family: var(--f-mono); font-size: 12px; color: var(--c-text2);
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.row-menu-item:hover, .row-menu-item:focus-visible,
+.move-item:hover, .move-item:focus-visible { background: var(--c-raised); color: var(--c-text); outline: none; }
+.row-menu-item.danger { color: var(--c-danger); }
+.row-menu-item.danger:hover { background: rgba(240,80,96,0.1); }
+.row-menu-sep { height: 1px; background: var(--c-border); margin: 3px 6px; }
+@media (max-width: 767px) { .row-menu-item { min-height: 44px; font-size: 13px; } .move-item { min-height: 44px; } }
+
+/* Move to… dialog */
+.move-list {
+  display: flex; flex-direction: column; gap: 1px; margin-bottom: 14px;
+  max-height: min(50dvh, 360px); overflow-y: auto;
+  border: 1px solid var(--c-border); border-radius: 8px; padding: 4px; background: var(--c-base);
+}
+.move-item .move-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.move-item.current { color: var(--c-accent); cursor: default; }
+.move-item.current:hover { background: transparent; color: var(--c-accent); }
+.move-item .move-here { font-size: 10px; color: var(--c-text3); }
 .tree-children.collapsed { display: none; }
 
 /* Drag & drop */
@@ -2023,6 +2070,7 @@ function closeDrawer() {
   document.getElementById('btn-drawer').classList.remove('active');
   document.getElementById('drawer').addEventListener('transitionend', updateCollapseOverlay, { once: true });
   closeFooterPopup();
+  closeRowMenu();
 }
 
 // ─── FOOTER POPUPS ────────────────────────────────────────
@@ -2221,8 +2269,13 @@ function renderLevel(container, parentId, depth) {
         <button class="icon-btn" title="New folder" onclick="event.stopPropagation();promptNewFolder('${folder.id}')">+📁</button>
         <button class="icon-btn" title="Rename"     onclick="event.stopPropagation();promptRenameFolder('${folder.id}')">✏</button>
         <button class="icon-btn danger" title="Delete" onclick="event.stopPropagation();deleteFolder('${folder.id}')">✕</button>
+        <button class="icon-btn row-more" title="More actions" aria-label="More actions" aria-haspopup="menu" onclick="event.stopPropagation();openRowMenu('folder','${folder.id}',this)">⋯</button>
       </div>`;
-    row.onclick = () => { folder.collapsed = !folder.collapsed; renderTree(); };
+    row.onclick = e => {
+      if (_consumeLongPress(row, e)) return;
+      folder.collapsed = !folder.collapsed; renderTree();
+    };
+    applyRowMenu(row, 'folder', folder.id);
     if (_treeSort === 'manual') {
       applyDrag(row, 'folder', folder.id);
       applyFolderDrop(row, folder.id);
@@ -2253,6 +2306,7 @@ function renderLevel(container, parentId, depth) {
       <div class="row-actions">
         <button class="icon-btn" title="Rename" onclick="event.stopPropagation();promptRenameFile('${file.id}')">✏</button>
         <button class="icon-btn danger" title="Delete" onclick="event.stopPropagation();deleteFile('${file.id}')">✕</button>
+        <button class="icon-btn row-more" title="More actions" aria-label="More actions" aria-haspopup="menu" onclick="event.stopPropagation();openRowMenu('file','${file.id}',this)">⋯</button>
       </div>`;
     if (hasH) {
       row.querySelector('.row-chevron').addEventListener('click', e => {
@@ -2260,7 +2314,12 @@ function renderLevel(container, parentId, depth) {
         toggleTreeExpand(file.id);
       });
     }
-    row.onclick = () => { openFile(file.id); };
+    row.onclick = e => {
+      if (_consumeLongPress(row, e)) return;
+      openFile(file.id);
+      if (isPhoneLayout()) closeDrawer();   // the drawer covers the editor on phones
+    };
+    applyRowMenu(row, 'file', file.id);
     if (_treeSort === 'manual') {
       applyDrag(row, 'file', file.id);
       applyRowDrop(row, 'file', file.id, parentId);
@@ -2281,6 +2340,7 @@ function renderLevel(container, parentId, depth) {
         hRow.appendChild(dot);
         hRow.appendChild(label);
         hRow.addEventListener('click', () => {
+          if (isPhoneLayout()) closeDrawer();
           if (file.id === S.activeTab) {
             scrollToHeading(text);
           } else {
@@ -2416,7 +2476,7 @@ function _markSearchSel() {
 function jumpToMatch(fileId, query, n) {
   if (!getFile(fileId)) return;
   if (S.activeTab !== fileId || !quill) openFile(fileId);
-  if (window.innerWidth <= 767) closeDrawer();   // drawer covers the editor on mobile
+  if (isPhoneLayout()) closeDrawer();   // drawer covers the editor on mobile
   const q = (query || '').trim().toLowerCase();
   if (!quill || !q || n < 0) { quill && quill.focus(); return; }
   const text = quill.getText().toLowerCase();
@@ -2682,6 +2742,7 @@ function promptNewFile(folderId) {
   showModal('New File', 'Filename:', '', name => {
     if (!name) return;
     const file = { id: uid(), name: mdExt(name), folderId: folderId || null, htmlContent: '', lastModified: Date.now() };
+    if (getFolder(folderId)) getFolder(folderId).collapsed = false;   // show where it went
     S.files.push(file);
     renderTree(); openFile(file.id);
   });
@@ -2690,6 +2751,7 @@ function promptNewFolder(parentId) {
   showModal('New Folder', 'Folder name:', '', name => {
     if (!name) return;
     S.folders.push({ id: uid(), name, parentId: parentId || null, collapsed: false });
+    if (getFolder(parentId)) getFolder(parentId).collapsed = false;
     renderTree();
   });
 }
@@ -2700,7 +2762,7 @@ function promptRenameFile(fileId) {
     if (!name) return;
     f.name = mdExt(name);
     renderTree(); renderTabs(); updateNav(); scheduleSyncAll();
-  });
+  }, 'Rename');
 }
 function promptRenameFolder(folderId) {
   const f = getFolder(folderId);
@@ -2708,7 +2770,7 @@ function promptRenameFolder(folderId) {
   showModal('Rename Folder', 'New name:', f.name, name => {
     if (!name) return;
     f.name = name; renderTree(); scheduleSyncAll();
-  });
+  }, 'Rename');
 }
 function deleteFile(fileId) {
   if (!confirm('Delete this file?')) return;
@@ -2753,6 +2815,212 @@ function removeFiles(ids) {
     if (S.splitOpen) syncMdPane();
   }
   renderTabs(); updateNav();
+}
+
+// ═══════════════════════════════════════════════════════════
+// ROW MENU ("⋯" button, right-click, long press) + MOVE / DUPLICATE
+// ═══════════════════════════════════════════════════════════
+// Hover icons don't exist on touch screens and HTML5 drag and drop doesn't work on
+// most phones, so every tree action is also reachable from this menu.
+function isPhoneLayout() { return window.innerWidth <= 767; }
+
+const LONG_PRESS_MS = 500;
+function applyRowMenu(row, type, id) {
+  row.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    if (row._longPressed) return;          // Android fires contextmenu on long press too
+    openRowMenu(type, id, { x: e.clientX, y: e.clientY });
+  });
+  let timer = null, sx = 0, sy = 0;
+  const cancel = () => { clearTimeout(timer); timer = null; };
+  row.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' || e.target.closest('.row-actions')) return;
+    row._longPressed = false;
+    sx = e.clientX; sy = e.clientY;
+    cancel();
+    timer = setTimeout(() => {
+      timer = null;
+      row._longPressed = true;             // swallow the click that follows the release
+      openRowMenu(type, id, { x: sx, y: sy });
+      navigator.vibrate?.(10);
+    }, LONG_PRESS_MS);
+  });
+  row.addEventListener('pointermove', e => { if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 10) cancel(); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => row.addEventListener(t, cancel));
+}
+function _consumeLongPress(row, e) {
+  if (!row._longPressed) return false;
+  row._longPressed = false;
+  e?.stopPropagation();                    // keep the menu open (document click closes it)
+  return true;
+}
+
+let _rowMenuCleanup = null;
+function closeRowMenu() {
+  if (_rowMenuCleanup) { _rowMenuCleanup(); _rowMenuCleanup = null; }
+}
+function rowMenuItems(type, id) {
+  if (type === 'file') return [
+    { label: 'Open',      run: () => { openFile(id); if (isPhoneLayout()) closeDrawer(); } },
+    { label: 'Rename…',   run: () => promptRenameFile(id) },
+    { label: 'Move to…',  run: () => promptMove('file', id) },
+    { label: 'Duplicate', run: () => duplicateFile(id) },
+    null,
+    { label: 'Delete',    run: () => deleteFile(id), danger: true },
+  ];
+  return [
+    { label: 'New note here',   run: () => promptNewFile(id) },
+    { label: 'New folder here', run: () => promptNewFolder(id) },
+    { label: 'Rename…',         run: () => promptRenameFolder(id) },
+    { label: 'Move to…',        run: () => promptMove('folder', id) },
+    null,
+    { label: 'Delete',          run: () => deleteFolder(id), danger: true },
+  ];
+}
+// at: the "⋯" button, or { x, y } for right-click / long press
+function openRowMenu(type, id, at) {
+  closeRowMenu();
+  const item = type === 'file' ? getFile(id) : getFolder(id);
+  if (!item) return;
+  const menu = document.createElement('div');
+  menu.className = 'row-menu';
+  menu.setAttribute('role', 'menu');
+  menu.dataset.type = type; menu.dataset.id = id;
+  const title = document.createElement('div');
+  title.className = 'row-menu-title';
+  title.textContent = item.name;                       // untrusted: text only
+  menu.appendChild(title);
+  rowMenuItems(type, id).forEach(it => {
+    if (!it) { const sep = document.createElement('div'); sep.className = 'row-menu-sep'; menu.appendChild(sep); return; }
+    const b = document.createElement('button');
+    b.className = 'row-menu-item' + (it.danger ? ' danger' : '');
+    b.setAttribute('role', 'menuitem');
+    b.textContent = it.label;
+    b.addEventListener('click', e => { e.stopPropagation(); closeRowMenu(); it.run(); });
+    menu.appendChild(b);
+  });
+  document.body.appendChild(menu);
+
+  // Place below the button (or at the pointer), kept inside the viewport
+  const r  = at instanceof Element ? at.getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y };
+  const mw = menu.offsetWidth, mh = menu.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+  let x = at instanceof Element ? r.right - mw : r.left;
+  let y = r.bottom + 4;
+  if (y + mh > vh - 8) y = Math.max(8, r.top - mh - 4);
+  menu.style.left = Math.max(8, Math.min(x, vw - mw - 8)) + 'px';
+  menu.style.top  = Math.max(8, Math.min(y, vh - mh - 8)) + 'px';
+  if (at instanceof Element) menu.querySelector('.row-menu-item')?.focus({ preventScroll: true });
+
+  const onDown = e => { if (!menu.contains(e.target)) closeRowMenu(); };
+  const onKey  = e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeRowMenu(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const items = [...menu.querySelectorAll('.row-menu-item')];
+      const i = items.indexOf(document.activeElement);
+      items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+    }
+  };
+  const onScroll = e => { if (!menu.contains(e.target)) closeRowMenu(); };
+  setTimeout(() => document.addEventListener('pointerdown', onDown, true), 0);
+  document.addEventListener('keydown', onKey, true);
+  document.addEventListener('scroll', onScroll, true);
+  window.addEventListener('resize', closeRowMenu);
+  _rowMenuCleanup = () => {
+    menu.remove();
+    document.removeEventListener('pointerdown', onDown, true);
+    document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('scroll', onScroll, true);
+    window.removeEventListener('resize', closeRowMenu);
+  };
+}
+
+// Move a note or folder to another folder (null = top level). Returns false if not allowed.
+function moveTo(type, id, folderId) {
+  folderId = folderId || null;
+  if (folderId && !getFolder(folderId)) return false;
+  if (type === 'file') {
+    const f = getFile(id);
+    if (!f) return false;
+    if (f.folderId === folderId) return true;
+    f.folderId = folderId;
+  } else {
+    const f = getFolder(id);
+    if (!f || (folderId && isFolderDescendant(folderId, id))) return false;   // not into itself
+    if (f.parentId === folderId) return true;
+    f.parentId = folderId;
+  }
+  for (let p = folderId; p; p = getFolder(p)?.parentId) { const pf = getFolder(p); if (pf) pf.collapsed = false; }
+  renderTree(); scheduleSyncAll();    // sync moves the disk copy via file._diskPath
+  return true;
+}
+
+function promptMove(type, id) {
+  const item = type === 'file' ? getFile(id) : getFolder(id);
+  if (!item) return;
+  const here = (type === 'file' ? item.folderId : item.parentId) || null;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  const modal = document.createElement('div');
+  modal.className = 'modal';
+  modal.onclick = e => e.stopPropagation();
+  const title = document.createElement('div');
+  title.className = 'modal-title';
+  title.textContent = 'Move “' + item.name + '” to';
+  const list = document.createElement('div');
+  list.className = 'move-list';
+  list.setAttribute('role', 'listbox');
+  const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey, true); };
+  const add = (folderId, name, depth) => {
+    const b = document.createElement('button');
+    b.className = 'move-item' + (folderId === here ? ' current' : '');
+    b.style.paddingLeft = (11 + depth * 14) + 'px';
+    b.dataset.folder = folderId || '';
+    const icon = document.createElement('span'); icon.textContent = folderId ? '📁' : '🗂';
+    const label = document.createElement('span'); label.className = 'move-name'; label.textContent = name;
+    b.append(icon, label);
+    if (folderId === here) {
+      const tag = document.createElement('span'); tag.className = 'move-here'; tag.textContent = 'here now';
+      b.appendChild(tag);
+    }
+    b.onclick = () => { if (folderId !== here) moveTo(type, id, folderId); close(); };
+    list.appendChild(b);
+  };
+  add(null, 'Top level', 0);
+  const walk = (parentId, depth) => sortItems(S.folders.filter(f => f.parentId === parentId)).forEach(f => {
+    if (type === 'folder' && isFolderDescendant(f.id, id)) return;   // itself and its subfolders
+    add(f.id, f.name, depth);
+    walk(f.id, depth + 1);
+  });
+  walk(null, 1);
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  const cancel = document.createElement('button');
+  cancel.className = 'btn sm ghost'; cancel.textContent = 'Cancel'; cancel.onclick = close;
+  actions.appendChild(cancel);
+  modal.append(title, list, actions);
+  overlay.appendChild(modal);
+  overlay.onclick = close;
+  const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', onKey, true);
+  document.body.appendChild(overlay);
+  (list.querySelector('.move-item:not(.current)') || cancel).focus();
+}
+
+// Copy a note next to the original as "name copy.md" ("name copy 2.md", …) and open it.
+function duplicateFile(fileId) {
+  const src = getFile(fileId);
+  if (!src) return null;
+  if (fileId === S.activeTab) flushContent();
+  const base  = src.name.replace(/\.md$/i, '');
+  const taken = new Set(S.files.filter(f => f.folderId === src.folderId).map(f => f.name.toLowerCase()));
+  let name = base + ' copy.md';
+  for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} copy ${n}.md`;
+  const copy = { id: uid(), name, folderId: src.folderId, htmlContent: src.htmlContent || '', lastModified: Date.now() };
+  if (src._srcMd !== undefined) copy._srcMd = src._srcMd;
+  S.files.splice(S.files.indexOf(src) + 1, 0, copy);
+  renderTree(); openFile(copy.id); scheduleSyncAll();
+  return copy;
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -2852,7 +3120,7 @@ function dl(filename, blob) {
 // ═══════════════════════════════════════════════════════════
 // MODAL
 // ═══════════════════════════════════════════════════════════
-function showModal(title, label, defaultVal, cb) {
+function showModal(title, label, defaultVal, cb, okLabel = 'Create') {
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.innerHTML = `
@@ -2862,7 +3130,7 @@ function showModal(title, label, defaultVal, cb) {
       <input id="_mi" type="text" value="${esc(defaultVal)}" autocomplete="off">
       <div class="modal-actions">
         <button class="btn sm ghost" id="_mc">Cancel</button>
-        <button class="btn sm primary" id="_mo">Create</button>
+        <button class="btn sm primary" id="_mo">${esc(okLabel)}</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -3052,6 +3320,8 @@ const CHANGELOG = [
       'Deleting a folder now closes the tabs of the notes inside it, instead of leaving tabs that open an empty editor.',
       'Sort by last edit follows real edits; opening or switching tabs no longer counts as an edit.',
       'Workspace zip keeps same-named notes in one folder (as "name (2).md") and empty folders, and importing a zip asks before replacing your notes.',
+      'Every note and folder in the explorer has a "⋯" menu (also on right-click or long press): Rename, Move to…, Duplicate, Delete, and New note / New folder inside a folder. Works on phones, where hover buttons and drag and drop don\'t.',
+      'On phones, tapping a note in the explorer closes the drawer so the note is visible.',
     ],
   },
   {

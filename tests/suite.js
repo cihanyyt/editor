@@ -635,6 +635,139 @@
     clearSearch();
   });
 
+  // ═════════════════════════════════════════════════════════════════════════
+  // ROW MENU — "⋯" / right-click / long press, Move to…, Duplicate, phone drawer
+  // ═════════════════════════════════════════════════════════════════════════
+  const menuWorkspace = () => resetWorkspace(
+    [{ id: 'mf1', name: 'Work', parentId: null, collapsed: false },
+     { id: 'mf2', name: 'Deep', parentId: 'mf1', collapsed: true },
+     { id: 'mf3', name: 'Ideas', parentId: null, collapsed: false }],
+    [{ id: 'ma', name: 'plan.md', folderId: 'mf1', htmlContent: '<p>plan body</p>', lastModified: 1 },
+     { id: 'mb', name: 'todo.md', folderId: null, htmlContent: '<p>todo</p>', lastModified: 2 }]);
+  const rowFor = name => [...document.querySelectorAll('#file-tree .tree-row')].find(r => r.querySelector('.row-name').textContent === name);
+  const menuLabels = () => [...document.querySelectorAll('.row-menu .row-menu-item')].map(b => b.textContent);
+
+  test('row menu: "⋯" opens the file and folder menus, Esc closes', () => {
+    menuWorkspace(); renderTree();
+    rowFor('plan.md').querySelector('.row-more').click();
+    assert(menuLabels().join() === 'Open,Rename…,Move to…,Duplicate,Delete', 'file menu: ' + menuLabels());
+    rowFor('Work').querySelector('.row-more').click();
+    assert(document.querySelectorAll('.row-menu').length === 1, 'two menus open');
+    assert(menuLabels().join() === 'New note here,New folder here,Rename…,Move to…,Delete', 'folder menu: ' + menuLabels());
+    const drawerWas = S.drawerOpen;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert(!document.querySelector('.row-menu'), 'Esc did not close the menu');
+    assert(S.drawerOpen === drawerWas, 'Esc on the menu also toggled the drawer');
+  });
+
+  test('row menu: right-click opens it; a long press opens it without opening the note', async () => {
+    menuWorkspace(); renderTree();
+    rowFor('todo.md').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+    assert(document.querySelector('.row-menu')?.dataset.id === 'mb', 'right-click menu missing');
+    closeRowMenu();
+    const row = rowFor('todo.md');
+    row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: 30, clientY: 30 }));
+    await wait(LONG_PRESS_MS + 150);
+    row.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
+    row.click();                                         // the click a finger release produces
+    assert(document.querySelector('.row-menu')?.dataset.id === 'mb', 'long press menu missing or closed by the release');
+    assert(S.activeTab !== 'mb', 'long press also opened the note');
+    closeRowMenu();
+    rowFor('todo.md').click();                           // the next plain tap opens it again
+    assert(S.activeTab === 'mb', 'tap after long press did not open the note');
+  });
+
+  test('row menu: a short touch is a tap, not a long press', async () => {
+    menuWorkspace(); renderTree();
+    const row = rowFor('todo.md');
+    row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: 30, clientY: 30 }));
+    await wait(100);
+    row.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
+    row.click();
+    await wait(LONG_PRESS_MS);
+    assert(!document.querySelector('.row-menu'), 'menu opened after a short tap');
+    assert(S.activeTab === 'mb', 'tap did not open the note');
+  });
+
+  test('xss: note and folder names render as text in the row menu and Move dialog', () => {
+    menuWorkspace();
+    getFile('mb').name = `<img src=x onerror="top.__pwned.push('M1')">.md`;
+    getFolder('mf3').name = `<img src=x onerror="top.__pwned.push('M2')">`;
+    renderTree();
+    openRowMenu('file', 'mb', { x: 10, y: 10 });
+    assert(!document.querySelector('.row-menu img'), 'name became markup in the menu');
+    closeRowMenu();
+    promptMove('file', 'mb');
+    assert(!document.querySelector('.move-list img'), 'name became markup in Move to…');
+    document.querySelector('.modal-overlay').click();
+    notExecuted('M1'); notExecuted('M2');
+  });
+
+  test('move to: notes and folders move; a folder cannot go into itself or a subfolder', () => {
+    menuWorkspace(); renderTree();
+    assert(moveTo('file', 'ma', 'mf2') && getFile('ma').folderId === 'mf2', 'note not moved');
+    assert(!getFolder('mf2').collapsed, 'target folder not expanded');
+    assert(moveTo('file', 'ma', null) && getFile('ma').folderId === null, 'note not moved to top level');
+    assert(!moveTo('folder', 'mf1', 'mf2') && getFolder('mf1').parentId === null, 'folder moved into its own subfolder');
+    assert(!moveTo('folder', 'mf1', 'mf1'), 'folder moved into itself');
+    assert(moveTo('folder', 'mf1', 'mf3') && getFolder('mf1').parentId === 'mf3', 'folder not moved');
+    assert(getFolder('mf2').parentId === 'mf1', 'subfolder did not come along');
+  });
+
+  test('move to: the dialog lists valid targets and moves on click', () => {
+    menuWorkspace(); renderTree();
+    promptMove('folder', 'mf1');
+    const items = [...document.querySelectorAll('.move-item')].map(b => b.querySelector('.move-name').textContent);
+    assert(items.join() === 'Top level,Ideas', 'targets: ' + items);
+    assert(document.querySelector('.move-item.current')?.dataset.folder === '', 'current place not marked');
+    [...document.querySelectorAll('.move-item')].find(b => b.textContent.includes('Ideas')).click();
+    assert(!document.querySelector('.modal-overlay'), 'dialog left open');
+    assert(getFolder('mf1').parentId === 'mf3', 'not moved');
+  });
+
+  test('move to: with folder sync on, the note moves on disk', async () => {
+    menuWorkspace();
+    const disk = memDir();
+    await connectSync(disk);
+    moveTo('file', 'ma', 'mf3');
+    await syncSettled();
+    sameList(diskList(disk), ['Ideas/', 'Ideas/plan.md', 'todo.md']);
+    disconnectSync();
+  });
+
+  test('duplicate: copies the content next to the original and opens the copy', async () => {
+    menuWorkspace(); renderTree();
+    openFile('ma'); quill.insertText(0, 'unsaved ', 'user');
+    const c1 = duplicateFile('ma'), c2 = duplicateFile('ma');
+    assert(c1.name === 'plan copy.md' && c2.name === 'plan copy 2.md', 'names: ' + c1.name + ', ' + c2.name);
+    assert(c1.folderId === 'mf1' && getFile(c1.id).htmlContent.includes('unsaved plan body'), 'copy missed the open edits');
+    assert(S.activeTab === c2.id, 'copy not opened');
+    assert(S.files.map(f => f.id).indexOf(c2.id) === S.files.map(f => f.id).indexOf('ma') + 1, 'copy not placed after the original');
+  });
+
+  test('phone: tapping a note in the tree closes the drawer', () => {
+    menuWorkspace(); renderTree();
+    const realPhone = window.isPhoneLayout;
+    try {
+      window.isPhoneLayout = () => true;
+      openDrawer();
+      rowFor('todo.md').click();
+      assert(S.activeTab === 'mb' && !S.drawerOpen, 'drawer still open on phone');
+      window.isPhoneLayout = () => false;
+      openDrawer(); renderTree();
+      rowFor('plan.md').click();
+      assert(S.activeTab === 'ma' && S.drawerOpen, 'drawer closed on desktop');
+    } finally { window.isPhoneLayout = realPhone; }
+  });
+
+  test('rename dialog says Rename, not Create', () => {
+    menuWorkspace();
+    promptRenameFile('mb');
+    const label = document.getElementById('_mo').textContent;
+    document.getElementById('_mc').click();
+    assert(label === 'Rename', 'button: ' + label);
+  });
+
   test('no uncaught errors during the run', () => assert(errors.length === 0, errors.join(' | ')));
 
   // Capture the zip exportWorkspace() would download, without triggering a download.
