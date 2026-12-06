@@ -2666,8 +2666,10 @@ function showEmptyState() {
 function flushContent() {
   const file = getFile(S.activeTab);
   if (file && quill) {
+    // No lastModified bump here: flushing runs on every tab open/switch/close, and the
+    // edit handlers (quill text-change, md pane → quill) already stamp real edits.
+    // Bumping here made "sort by last edit" follow tab clicks instead of edits.
     file.htmlContent      = getCleanHTML();
-    file.lastModified     = Date.now();
     file._headingsCache   = undefined;   // invalidate heading cache
   }
 }
@@ -2710,9 +2712,7 @@ function promptRenameFolder(folderId) {
 }
 function deleteFile(fileId) {
   if (!confirm('Delete this file?')) return;
-  closeTab(fileId);
-  _syncForget(S.files.filter(f => f.id === fileId));
-  S.files = S.files.filter(f => f.id !== fileId);
+  removeFiles([fileId]);
   renderTree(); scheduleSyncAll();
 }
 function deleteFolder(folderId) {
@@ -2721,15 +2721,38 @@ function deleteFolder(folderId) {
   renderTree(); scheduleSyncAll();
 }
 function deleteFolderRecursive(folderId) {
-  S.files.filter(f => f.folderId === folderId).forEach(f => {
-    S.openTabs = S.openTabs.filter(id => id !== f.id);
-    if (S.activeTab === f.id) { S.activeTab = null; }
-  });
-  _syncForget(S.files.filter(f => f.folderId === folderId));
-  S.files   = S.files.filter(f => f.folderId !== folderId);
-  S.folders.filter(f => f.parentId === folderId).forEach(f => deleteFolderRecursive(f.id));
-  S.folders = S.folders.filter(f => f.id !== folderId);
-  if (!S.activeTab) { quill = null; showEmptyState(); renderTabs(); updateNav(); }
+  const gone = new Set([folderId]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    S.folders.forEach(f => { if (gone.has(f.parentId) && !gone.has(f.id)) { gone.add(f.id); grew = true; } });
+  }
+  removeFiles(S.files.filter(f => gone.has(f.folderId)).map(f => f.id));
+  S.folders = S.folders.filter(f => !gone.has(f.id));
+}
+// The one way notes leave the workspace: queue their disk copies for removal, close
+// their tabs, and if the open note went, show the last remaining tab (like closeTab).
+// Every delete path must use this, or deleted notes linger as tabs that open empty.
+function removeFiles(ids) {
+  const gone = new Set(ids);
+  if (!gone.size) return;
+  const activeGone = gone.has(S.activeTab);
+  if (!activeGone) flushContent();
+  _syncForget(S.files.filter(f => gone.has(f.id)));
+  S.files    = S.files.filter(f => !gone.has(f.id));
+  S.openTabs = S.openTabs.filter(id => !gone.has(id));
+  gone.forEach(id => treeExpandedFiles.delete(id));
+  if (activeGone) {
+    S.activeTab = S.openTabs[S.openTabs.length - 1] || null;
+    quill = null;
+    if (S.activeTab) {
+      const f = getFile(S.activeTab); resolveHtml(f);
+      initQuill(f.htmlContent || '');
+    } else {
+      showEmptyState();
+    }
+    if (S.splitOpen) syncMdPane();
+  }
+  renderTabs(); updateNav();
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -2760,11 +2783,17 @@ function handleImportMd(e) {
 function exportWorkspace() {
   flushContent();
   const zip = new JSZip();
-  S.files.forEach(file => {
+  // Folders first, so empty ones survive the round trip
+  S.folders.forEach(folder => {
     const parts = [];
-    for (let id = file.folderId, f; id && (f = getFolder(id)); id = f.parentId) parts.unshift(safeSeg(f.name));
-    const path = [...parts, safeSeg(file.name)].join('/');
-    zip.file(path, file._srcMd !== undefined ? file._srcMd : htmlToMd(file.htmlContent || ''));
+    for (let id = folder.id, f, n = 0; id && (f = getFolder(id)) && n < 64; id = f.parentId, n++) parts.unshift(safeSeg(f.name));
+    zip.folder(parts.join('/'));
+  });
+  // Same paths as folder sync: two same-named notes in one folder become "name.md" and
+  // "name (2).md" instead of the second silently overwriting the first.
+  const paths = _syncPaths();
+  S.files.forEach(file => {
+    zip.file(paths.get(file.id), file._srcMd !== undefined ? file._srcMd : htmlToMd(file.htmlContent || ''));
   });
   zip.generateAsync({ type: 'blob' }).then(blob => dl('editorapp-workspace.zip', blob));
 }
@@ -2775,15 +2804,13 @@ function handleImportWorkspace(e) {
   const f = e.target.files[0];
   e.target.value = '';
   if (!f || tooLarge(f, MAX_ZIP_BYTES)) return;
+  const n = S.files.length;
+  if (n && !confirm(`Replace your ${n} note${n === 1 ? '' : 's'} with the contents of "${f.name}"?\n\nExport your workspace first if you want to keep them.`)) return;
   JSZip.loadAsync(f).then(zip => {
     S.folders = []; S.files = []; S.openTabs = []; S.activeTab = null; quill = null;
+    treeExpandedFiles.clear();
     const folderMap = {}, promises = [];
-    zip.forEach((path, entry) => {
-      if (entry.dir || !path.endsWith('.md')) return;
-      // Drop empty, "." and ".." segments so a crafted zip can't create traversal folders
-      const parts  = path.split(/[\/\\]/).filter(p => p && p !== '.' && p !== '..');
-      if (!parts.length) return;
-      const fname  = parts.pop();
+    const folderFor = parts => {
       let parentId = null;
       parts.forEach((part, i) => {
         const key = parts.slice(0, i + 1).join('/');
@@ -2794,6 +2821,16 @@ function handleImportWorkspace(e) {
         }
         parentId = folderMap[key];
       });
+      return parentId;
+    };
+    zip.forEach((path, entry) => {
+      if (!entry.dir && !path.endsWith('.md')) return;
+      // Drop empty, "." and ".." segments so a crafted zip can't create traversal folders
+      const parts  = path.split(/[\/\\]/).filter(p => p && p !== '.' && p !== '..');
+      if (!parts.length) return;
+      if (entry.dir) { folderFor(parts); return; }   // keeps empty folders
+      const fname  = parts.pop();
+      const parentId = folderFor(parts);
       promises.push(entry.async('string').then(md => {
         S.files.push({ id: uid(), name: fname, folderId: parentId, htmlContent: mdToHtml(md), lastModified: Date.now() });
       }));
@@ -3012,6 +3049,9 @@ const CHANGELOG = [
       'Search across all notes: search box at the top of the explorer, or ⌘/Ctrl+K. Click or Enter jumps to the match.',
       'Folder sync mirrors your folder tree on disk. Renames, moves and deletes now update the disk instead of coming back.',
       'Imported markdown is sanitised with DOMPurify, so HTML hidden in a note can\'t run scripts.',
+      'Deleting a folder now closes the tabs of the notes inside it, instead of leaving tabs that open an empty editor.',
+      'Sort by last edit follows real edits; opening or switching tabs no longer counts as an edit.',
+      'Workspace zip keeps same-named notes in one folder (as "name (2).md") and empty folders, and importing a zip asks before replacing your notes.',
     ],
   },
   {
