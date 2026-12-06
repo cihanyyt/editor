@@ -257,6 +257,96 @@
   });
 
   // ═════════════════════════════════════════════════════════════════════════
+  // FILE PANE — deletes, tabs, "sort by last edit", zip safety
+  // ═════════════════════════════════════════════════════════════════════════
+  const tabNames = () => [...document.querySelectorAll('#tabbar .tab-name')].map(t => t.textContent);
+  const paneWorkspace = () => {
+    S.folders = [{ id: 'pf1', name: 'Work', parentId: null, collapsed: false },
+                 { id: 'pf2', name: 'Deep', parentId: 'pf1', collapsed: false }];
+    S.files   = [{ id: 'pa', name: 'a.md', folderId: 'pf1', htmlContent: '<p>A</p>', lastModified: 1 },
+                 { id: 'pb', name: 'b.md', folderId: null,  htmlContent: '<p>B</p>', lastModified: 2 },
+                 { id: 'pc', name: 'c.md', folderId: 'pf2', htmlContent: '<p>C</p>', lastModified: 3 }];
+    S.openTabs = []; S.activeTab = null; quill = null;
+    openFile('pa'); openFile('pc'); openFile('pb');
+  };
+
+  test('file pane: deleting a folder closes the tabs of every note inside it', async () => {
+    paneWorkspace();                        // tabs a, c, b; b (outside the folder) active
+    deleteFolder('pf1');
+    assert(S.openTabs.join() === 'pb', 'openTabs: ' + S.openTabs);
+    assert(tabNames().join() === 'b.md', 'tab bar: ' + tabNames());
+    assert(S.activeTab === 'pb' && editorHtml().includes('B'), 'active note changed');
+    assert(!S.folders.length || S.folders.every(f => f.id !== 'pf2'), 'subfolder left behind');
+  });
+
+  test('file pane: deleting the folder of the open note switches to a remaining tab', async () => {
+    paneWorkspace();
+    switchTab('pc');                        // active note is inside Work/Deep
+    deleteFolder('pf1');
+    assert(S.activeTab === 'pb', 'activeTab: ' + S.activeTab);
+    assert(!document.getElementById('empty-state') && editorHtml().includes('B'), 'editor not on b.md');
+    assert(tabNames().join() === 'b.md', 'tab bar: ' + tabNames());
+  });
+
+  test('file pane: deleting the last open note shows the empty state', async () => {
+    paneWorkspace();
+    deleteFile('pa'); deleteFile('pc'); deleteFile('pb');
+    assert(S.activeTab === null && !S.openTabs.length && !tabNames().length, 'tabs left: ' + tabNames());
+    assert(document.getElementById('empty-state'), 'no empty state');
+    assert(!S.files.length, 'files: ' + S.files.map(f => f.name));
+  });
+
+  test('file pane: opening and switching tabs does not count as an edit', async () => {
+    paneWorkspace();
+    switchTab('pa'); switchTab('pc'); closeTab('pc');
+    assert(getFile('pa').lastModified === 1 && getFile('pb').lastModified === 2, 'lastModified bumped by tab switching');
+    switchTab('pa');
+    quill.insertText(0, 'x', 'user');
+    assert(getFile('pa').lastModified > 3, 'a real edit was not stamped');
+    flushContent();
+    _treeSort = 'recent';
+    assert(sortItems(S.files).map(f => f.id)[0] === 'pa', 'recent sort not led by the edited note');
+    _treeSort = 'manual';
+  });
+
+  test('zip export: same-named notes in one folder are both kept', async () => {
+    S.folders = [{ id: 'zf', name: 'Dup', parentId: null, collapsed: false },
+                 { id: 'ze', name: 'Empty', parentId: 'zf', collapsed: false }];
+    S.files   = [{ id: 'z1', name: 'same.md', folderId: 'zf', htmlContent: '<p>first</p>',  lastModified: 0 },
+                 { id: 'z2', name: 'same.md', folderId: 'zf', htmlContent: '<p>second</p>', lastModified: 0 }];
+    S.openTabs = []; S.activeTab = null; quill = null;
+    const zip = await JSZip.loadAsync(await captureExport());
+    const names = Object.keys(zip.files).sort();
+    assert(names.includes('Dup/same.md') && names.includes('Dup/same (2).md'), 'zip: ' + names);
+    const texts = await Promise.all(['Dup/same.md', 'Dup/same (2).md'].map(n => zip.file(n).async('string')));
+    assert(texts.sort().join() === 'first,second', 'contents: ' + texts);
+    assert(names.includes('Dup/Empty/'), 'empty folder missing from zip: ' + names);
+  });
+
+  test('zip import: empty folders survive the round trip', async () => {
+    S.folders = [{ id: 'ef', name: 'Keep me', parentId: null, collapsed: false }];
+    S.files   = [{ id: 'e1', name: 'n.md', folderId: null, htmlContent: '<p>n</p>', lastModified: 0 }];
+    S.openTabs = []; S.activeTab = null; quill = null;
+    const bytes = await captureExport();
+    handleImportWorkspace({ target: { files: [asUpload(bytes, 'ws.zip')], value: '' } });
+    await waitFor(() => S.files.length === 1 && S.files[0].id !== 'e1');
+    assert(S.folders.map(f => f.name).join() === 'Keep me', 'folders: ' + S.folders.map(f => f.name));
+  });
+
+  test('zip import: asks first, and cancelling keeps the workspace', async () => {
+    S.folders = []; S.files = [{ id: 'k1', name: 'keep.md', folderId: null, htmlContent: '<p>k</p>', lastModified: 0 }];
+    const zip = new JSZip(); zip.file('other.md', 'o');
+    const bytes = await zip.generateAsync({ type: 'uint8array' });
+    const realConfirm = window.confirm, asked = [];
+    window.confirm = m => { asked.push(m); return false; };
+    try { handleImportWorkspace({ target: { files: [asUpload(bytes, 'x.zip')], value: '' } }); }
+    finally { window.confirm = realConfirm; }
+    await wait(300);
+    assert(asked.length === 1 && /Replace your 1 note/.test(asked[0]), 'confirm: ' + asked);
+    assert(S.files.length === 1 && S.files[0].id === 'k1', 'workspace replaced after cancel');
+  });
+
+  // ═════════════════════════════════════════════════════════════════════════
   // LOCAL FOLDER SYNC — runs against an in-memory stand-in for the File System
   // Access API (FileSystemDirectoryHandle / FileSystemFileHandle subset the app uses)
   // ═════════════════════════════════════════════════════════════════════════
