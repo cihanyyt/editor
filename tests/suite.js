@@ -713,7 +713,7 @@
   test('row menu: "⋯" opens the file and folder menus, Esc closes', () => {
     menuWorkspace(); renderTree();
     rowFor('plan.md').querySelector('.row-more').click();
-    assert(menuLabels().join() === 'Open,Rename…,Move to…,Duplicate,Delete', 'file menu: ' + menuLabels());
+    assert(menuLabels().join() === 'Open,Rename…,Move to…,Duplicate,Share as HTML file,Delete', 'file menu: ' + menuLabels());
     rowFor('Work').querySelector('.row-more').click();
     assert(document.querySelectorAll('.row-menu').length === 1, 'two menus open');
     assert(menuLabels().join() === 'New note here,New folder here,Rename…,Move to…,Delete', 'folder menu: ' + menuLabels());
@@ -838,6 +838,79 @@
     const label = document.getElementById('_mo').textContent;
     document.getElementById('_mc').click();
     assert(label === 'Rename', 'button: ' + label);
+  });
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // SHARE AS HTML FILE — runs from file://, so assets come from an in-memory stand-in
+  // ═════════════════════════════════════════════════════════════════════════
+  const shareAssets = path => {
+    if (path.endsWith('fonts.css')) return `@font-face { font-family: 'X'; font-weight: 400; src: url(x.woff2) format('woff2'); }
+@font-face { font-family: 'X'; font-weight: 700; src: url(x.woff2) format('woff2'); }`;
+    if (path.endsWith('.css')) return '.ql-editor { color: red }';
+    if (path.endsWith('.js')) return `window.__shareLib = "</script><script>top.__pwned.push('share-lib')<\/script>";`;
+    return new Uint8Array([60, 115, 118, 103, 62]);   // icon / font bytes
+  };
+  const shareLoad = (path, binary) => Promise.resolve(shareAssets(path)).then(v =>
+    binary ? (v instanceof Uint8Array ? v : new TextEncoder().encode(v)) : (typeof v === 'string' ? v : new TextDecoder().decode(v)));
+  const parseShare = html => new DOMParser().parseFromString(html, 'text/html');
+  const sharedNote = doc => JSON.parse(doc.getElementById('shared-note').textContent);
+
+  test('share: HTML file inlines every library, stylesheet, font and icon', async () => {
+    const html = await buildShareHtml({ id: 'sh1', name: 'Plan.md', htmlContent: '<h1>Plan</h1><p><strong>go</strong></p>' }, shareLoad);
+    assert(html.startsWith('<!DOCTYPE html>'), 'no doctype');
+    const doc = parseShare(html);
+    assert(!doc.querySelector('script[src], link[rel="stylesheet"], link[rel="manifest"], link[rel="apple-touch-icon"]'), 'external reference left');
+    assert(/^data:image\/svg\+xml;base64,/.test(doc.querySelector('link[rel="icon"]').getAttribute('href')), 'icon not inlined');
+    const csp = doc.querySelector('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
+    assert(csp.includes("font-src 'self' data:") && csp.includes("object-src 'none'") && csp.includes("connect-src 'self'"), 'CSP: ' + csp);
+    const css = [...doc.querySelectorAll('style')].map(s => s.textContent).join('\n');
+    assert((css.match(/url\(data:font\/woff2;base64,/g) || []).length === 1 && /font-weight: 400 700;/.test(css), 'font rules not merged: ' + css.slice(0, 300));
+    assert(doc.querySelectorAll('script').length === 7, 'scripts: ' + doc.querySelectorAll('script').length);   // 5 libs + app + note
+    const note = sharedNote(doc);
+    assert(note.name === 'Plan.md' && note.md === '# Plan\n\n**go**', 'note: ' + JSON.stringify(note));
+  });
+
+  test('xss: "</script>" in a shared note or library stays inside its element', async () => {
+    const md = 'a </script><script>top.__pwned.push("share-note")</script> <!-- <script> b';
+    const html = await buildShareHtml({ id: 'sh2', name: '</script>.md', htmlContent: '', _srcMd: md }, shareLoad);
+    const doc = parseShare(html);
+    assert(doc.querySelectorAll('script').length === 7, 'note or library broke out of its <script>');
+    assert(!/<\/script/i.test(doc.getElementById('shared-note').textContent), 'raw </script in note JSON');
+    const note = sharedNote(doc);
+    assert(note.md === md && note.name === '</script>.md', 'note changed: ' + JSON.stringify(note));
+  });
+
+  test('share: a shared copy opens its note on start (sanitised)', async () => {
+    S.files = []; S.folders = []; S.openTabs = []; S.activeTab = null;
+    const el = Object.assign(document.createElement('script'), { type: 'application/json', id: 'shared-note' });
+    el.textContent = JSON.stringify({ v: 1, name: 'From Cihan.md', md: '# Hi\n\n<img src=x onerror="top.__pwned.push(\'share-open\')">\n\n<script>top.__pwned.push("share-open")</script>' });
+    document.head.appendChild(el);
+    try {
+      const f = loadSharedNote();
+      await wait(100);
+      assert(f && S.activeTab === f.id && S.files.length === 1 && f.name === 'From Cihan.md', 'note not opened');
+      assert(/<h1>Hi<\/h1>/.test(editorHtml()), 'content: ' + editorHtml());
+      notExecuted('share-open');
+      el.textContent = '{"md": 5}';
+      assert(loadSharedNote() === null && S.files.length === 1, 'bad payload accepted');
+    } finally { el.remove(); }
+  });
+
+  test('share: row menu item downloads "<name>.html"; a failed build alerts', async () => {
+    const f = openMd('# Shared');
+    assert(rowMenuItems('file', f.id).some(it => it?.label === 'Share as HTML file'), 'menu item missing');
+    const realDl = window.dl, realFetch = window.fetchAsset;
+    try {
+      window.fetchAsset = shareLoad;
+      let got;
+      window.dl = (name, blob) => { got = { name, blob }; };
+      const html = await shareFile(f.id);
+      assert(got?.name === f.name.replace(/\.md$/, '.html') && got.blob.type === 'text/html' && html.includes('id="shared-note"'), 'download: ' + got?.name);
+      window.fetchAsset = () => Promise.reject(new Error('offline'));
+      alerts.length = 0; got = null;
+      assert(await shareFile(f.id) === null && !got && alerts.length === 1, 'failure not reported');
+    } finally { window.dl = realDl; window.fetchAsset = realFetch; alerts.length = 0; }
+    assert(shareFileName('a/b:c.md') === 'a_b_c.html' && shareFileName('.md') === 'note.html', 'file name');
   });
 
   test('no uncaught errors during the run', () => assert(errors.length === 0, errors.join(' | ')));
