@@ -9,7 +9,7 @@
      out with fetch/XHR, embed frames or plugins, or retarget relative URLs / form posts.
      'unsafe-inline' is still needed for the app's inline <script> and onclick handlers. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
-<title>editorapp V5.11</title>
+<title>editorapp V5.12</title>
 <meta name="theme-color" content="#f5f3ee">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -522,6 +522,41 @@ body.drawer-open #drawer { width: var(--sb-w); }
   flex-shrink: 0;
 }
 .drawer-footer-actions { display: flex; gap: 8px; }
+
+/* Folder sync panel (above Export / Import) */
+#sync-panel {
+  display: flex; align-items: stretch; gap: 6px; margin-bottom: 8px;
+  border: 1px solid var(--c-border); background: var(--c-raised); border-radius: 8px;
+  padding: 4px; font-family: var(--f-mono);
+}
+.sync-main {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px;
+  padding: 5px 6px; border: none; background: transparent; border-radius: 6px;
+  color: var(--c-text2); font: inherit; text-align: left; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.sync-main:hover { background: var(--c-surface); color: var(--c-text); }
+.sync-panel-icon { flex-shrink: 0; }
+.sync-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sync-title { font-size: 11px; font-weight: 600; color: var(--c-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-sub { font-size: 10px; color: var(--c-text3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-now {
+  flex-shrink: 0; align-self: center; padding: 6px 9px; border-radius: 6px;
+  border: 1px solid var(--c-accent); background: var(--c-accent-dim); color: var(--c-accent);
+  font: inherit; font-size: 10px; font-weight: 600; cursor: pointer; display: none;
+}
+.sync-now:hover { background: var(--c-accent); color: #000; }
+#sync-panel[data-state="on"] .sync-now, #sync-panel[data-state="paused"] .sync-now { display: block; }
+#sync-panel[data-state="on"] { border-color: var(--c-accent); }
+#sync-panel[data-state="on"] .sync-panel-icon { color: var(--c-accent); }
+#sync-panel[data-state="on"].syncing .sync-panel-icon { animation: sync-spin 1s linear infinite; }
+#sync-panel[data-state="paused"] { border-color: var(--c-accent2); }
+#sync-panel[data-state="paused"] .sync-panel-icon { color: var(--c-accent2); }
+#sync-panel[data-state="paused"] .sync-now { border-color: var(--c-accent2); background: transparent; color: var(--c-accent2); }
+#sync-panel[data-state="paused"] .sync-now:hover { background: var(--c-accent2); color: #000; }
+#sync-panel[data-state="unsupported"] .sync-panel-icon { color: var(--c-text3); }
+.sync-status-row { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; font-family: var(--f-mono); color: var(--c-text2); margin-bottom: 6px; }
+.sync-status-row b { color: var(--c-text); font-weight: 600; text-align: right; word-break: break-all; }
 .footer-action-wrap { position: relative; flex: 1; }
 .footer-action-btn {
   display: flex; align-items: center; justify-content: center; gap: 6px;
@@ -924,6 +959,20 @@ body.reading-mode .ql-container { border-top: 2px solid var(--c-accent) !importa
       <div id="file-tree"></div>
 
       <div id="drawer-footer">
+        <!-- Folder sync status + actions; filled in by renderSyncPanel() -->
+        <div id="sync-panel" data-state="off">
+          <button class="sync-main" id="sync-main" onclick="onSyncPanelClick()">
+            <svg class="sync-panel-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
+              <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/>
+            </svg>
+            <span class="sync-text">
+              <span class="sync-title" id="sync-title">Sync to a folder</span>
+              <span class="sync-sub" id="sync-sub">Save notes as .md files on this device</span>
+            </span>
+          </button>
+          <button class="sync-now" id="sync-now" onclick="syncNow()" title="Sync now">Sync now</button>
+        </div>
         <div class="drawer-footer-actions">
 
           <!-- Export button + popup -->
@@ -1029,7 +1078,7 @@ const APP_SOURCE_HTML = '<!DOCTYPE html>\n' + document.documentElement.outerHTML
 // ═══════════════════════════════════════════════════════════
 // STATE
 // ═══════════════════════════════════════════════════════════
-const APP_VERSION = 'V5.11';
+const APP_VERSION = 'V5.12';
 // Markdown files in the repo root to load automatically on startup.
 // Adjust this list to match the .md files alongside index.html.
 const PRELOAD_FILES = [];   // no files auto-loaded on startup — terminal welcome shown instead
@@ -1596,29 +1645,117 @@ let _importRunning    = false;  // prevent concurrent _importNewFilesFromFolder 
 
 
 // ── Last-sync age label ────────────────────────────────────
+function _syncAgeText() {
+  if (!_lastSyncTime) return '';
+  const secs = Math.max(0, Math.floor((Date.now() - _lastSyncTime) / 1000));
+  if (secs < 5)    return 'just now';
+  if (secs < 60)   return secs + 's ago';
+  if (secs < 3600) return Math.floor(secs / 60) + 'm ago';
+  return Math.floor(secs / 3600) + 'h ago';
+}
 function _updateSyncAge() {
   const el = document.getElementById('sync-age');
-  if (!el) return;
-  if (!_lastSyncTime || !_syncActive) { el.textContent = ''; return; }
-  const secs = Math.floor((Date.now() - _lastSyncTime) / 1000);
-  el.textContent = secs < 60 ? secs + 's' : Math.floor(secs / 60) + 'm';
+  if (el) {
+    if (!_lastSyncTime || !_syncActive) el.textContent = '';
+    else {
+      const secs = Math.floor((Date.now() - _lastSyncTime) / 1000);
+      el.textContent = secs < 60 ? secs + 's' : Math.floor(secs / 60) + 'm';
+    }
+  }
+  if (_syncActive) {
+    const sub = document.getElementById('sync-sub');
+    if (sub) sub.textContent = 'Synced ' + _syncAgeText();
+    const live = document.getElementById('sync-status-age');
+    if (live) live.textContent = _syncAgeText() || '—';
+  }
+}
+
+function _syncSupported() { return 'showDirectoryPicker' in window; }
+
+function _setSyncing(on) {
+  document.getElementById('btn-sync')?.classList.toggle('syncing', on);
+  document.getElementById('sync-panel')?.classList.toggle('syncing', on);
 }
 
 // ── Button UI ──────────────────────────────────────────────
 function updateSyncButton() {
   const btn = document.getElementById('btn-sync');
-  if (!btn) return;
-  btn.classList.remove('active', 'syncing');
-  btn.removeAttribute('data-state');
-  if (_syncActive) {
-    btn.classList.add('active');
-    btn.title = 'Sync now';
-  } else if (_syncHandle) {
-    btn.setAttribute('data-state', 'reconnect');
-    btn.title = 'Re-connect folder to resume auto-save';
-  } else {
-    btn.title = 'Link local folder for auto-save';
+  if (btn) {
+    btn.classList.remove('active', 'syncing');
+    btn.removeAttribute('data-state');
+    if (_syncActive) {
+      btn.classList.add('active');
+      btn.title = 'Folder sync on: ' + (_syncHandle?.name ?? '') + ' (click for status)';
+    } else if (_syncHandle) {
+      btn.setAttribute('data-state', 'reconnect');
+      btn.title = 'Folder sync paused — click to reconnect';
+    } else {
+      btn.title = 'Sync to a local folder';
+    }
   }
+  renderSyncPanel();
+}
+
+// The labelled sync control at the bottom of the file pane. Folder names come from the
+// user's disk, so they are only ever set with textContent.
+function renderSyncPanel() {
+  const panel = document.getElementById('sync-panel');
+  if (!panel) return;
+  const title = document.getElementById('sync-title');
+  const sub   = document.getElementById('sync-sub');
+  const main  = document.getElementById('sync-main');
+  const now   = document.getElementById('sync-now');
+  let state;
+  if (_syncActive) {
+    state = 'on';
+    title.textContent = '📁 ' + (_syncHandle?.name ?? 'Linked folder');
+    sub.textContent   = 'Synced ' + (_syncAgeText() || 'just now');
+    main.title = 'Folder sync status, unlink';
+    now.textContent = 'Sync now'; now.title = 'Write every note to the folder now';
+  } else if (_syncHandle) {
+    state = 'paused';
+    title.textContent = '📁 ' + (_syncHandle.name ?? 'Linked folder');
+    sub.textContent   = 'Paused: browser needs permission';
+    main.title = 'Reconnect the folder';
+    now.textContent = 'Reconnect'; now.title = 'Give the browser access to the folder again';
+  } else if (_syncSupported()) {
+    state = 'off';
+    title.textContent = 'Sync to a folder';
+    sub.textContent   = 'Save notes as .md files on this device';
+    main.title = 'Link a local folder';
+  } else {
+    state = 'unsupported';
+    title.textContent = 'Folder sync: Chrome/Edge on PC';
+    sub.textContent   = 'Tap to back up as a .zip';
+    main.title = 'Why folder sync is not available here';
+  }
+  panel.dataset.state = state;
+}
+
+function onSyncPanelClick() {
+  if (_syncActive)          _showSyncStatusModal();
+  else if (_syncHandle)     reconnectSync();
+  else if (_syncSupported()) _showSyncIntroModal();
+  else                      _showSyncUnsupportedModal();
+}
+
+function syncNow() {
+  if (_syncActive) { flushContent(); syncAllFiles(); }
+  else if (_syncHandle) reconnectSync();
+}
+
+// After a permission loss (or a reload of the page on some browsers) the handle is still
+// known: ask for access again on the same folder instead of making the user pick it.
+async function reconnectSync() {
+  const handle = _syncHandle;
+  if (!handle) { _showSyncIntroModal(); return; }
+  try {
+    if (await handle.requestPermission({ mode: 'readwrite' }) === 'granted') {
+      await connectSync(handle);
+      return;
+    }
+  } catch { /* fall through to the picker */ }
+  _showSyncIntroModal();
 }
 
 // ── Disk layout ────────────────────────────────────────────
@@ -1764,9 +1901,8 @@ async function syncActiveFile() {
   if (!_syncActive || !_syncHandle) return;
   const file = getFile(S.activeTab);
   if (!file) return;
-  const btn = document.getElementById('btn-sync');
   try {
-    btn?.classList.add('syncing');
+    _setSyncing(true);
     await _syncWriteFile(file, _syncPaths().get(file.id));
     _lastSyncTime = Date.now();
     _updateSyncAge();
@@ -1776,7 +1912,7 @@ async function syncActiveFile() {
       updateSyncButton();
     }
   } finally {
-    btn?.classList.remove('syncing');
+    _setSyncing(false);
   }
 }
 function scheduleSyncSave() {
@@ -1796,10 +1932,9 @@ async function syncAllFiles() {
   if (!_syncActive || !_syncHandle) return;
   if (_syncAllRunning) { _syncAgain = true; return; }   // run once more when the current pass ends
   _syncAllRunning = true;
-  const btn = document.getElementById('btn-sync');
   flushContent();   // flush active quill state into file.htmlContent
   try {
-    btn?.classList.add('syncing');
+    _setSyncing(true);
     const paths = _syncPaths();
     // One bad file name (e.g. a character the OS rejects) must not stop the others.
     await Promise.all(S.files.map(file => _syncWriteFile(file, paths.get(file.id)).catch(err => {
@@ -1818,7 +1953,7 @@ async function syncAllFiles() {
       updateSyncButton();
     }
   } finally {
-    btn?.classList.remove('syncing');
+    _setSyncing(false);
     _syncAllRunning = false;
     if (_syncAgain) { _syncAgain = false; scheduleSyncAll(); }
   }
@@ -1917,8 +2052,7 @@ async function connectSync(handle) {
   // or, before they are opened, blank them.)
   const importedIds = new Set(imported.map(f => f.id));
   const toWrite = S.files.filter(f => preExistingIds.has(f.id) && !importedIds.has(f.id));
-  const btn = document.getElementById('btn-sync');
-  btn?.classList.add('syncing');
+  _setSyncing(true);
   try {
     if (toWrite.length > 0) flushContent();
     const paths = _syncPaths();
@@ -1930,7 +2064,7 @@ async function connectSync(handle) {
   } catch (err) {
     if (err.name === 'NotAllowedError') { _syncActive = false; updateSyncButton(); return; }
   } finally {
-    btn?.classList.remove('syncing');
+    _setSyncing(false);
   }
 
   clearInterval(_syncIntervalId);
@@ -1969,13 +2103,7 @@ async function disconnectSync() {
 }
 
 // ── Modals ─────────────────────────────────────────────────
-function initSync() {
-  if (_syncActive) {
-    syncAllFiles();
-  } else {
-    _showSyncIntroModal();
-  }
-}
+function initSync() { onSyncPanelClick(); }   // navbar icon: same as the file pane control
 
 function _showSyncIntroModal() {
   const el = document.createElement('div');
@@ -2011,22 +2139,55 @@ function _showSyncIntroModal() {
 }
 
 function _showSyncStatusModal() {
-  const folderName = _syncHandle?.name ?? 'Unknown folder';
+  document.getElementById('sync-status-modal')?.remove();
+  const el = document.createElement('div');
+  el.className = 'modal-overlay';
+  el.id = 'sync-status-modal';
+  el.innerHTML = `
+    <div class="modal" onclick="event.stopPropagation()" style="max-width:360px">
+      <div class="modal-title">Folder sync is on</div>
+      <div class="sync-status-row"><span>Folder</span><b id="sync-status-folder"></b></div>
+      <div class="sync-status-row"><span>Notes</span><b id="sync-status-count"></b></div>
+      <div class="sync-status-row" style="margin-bottom:14px"><span>Last synced</span><b id="sync-status-age"></b></div>
+      <p style="font-size:12px;line-height:1.7;color:var(--c-text2);margin-bottom:18px">
+        Every note is saved as a <code style="font-family:var(--f-mono);font-size:11px;background:var(--c-raised);padding:1px 5px;border-radius:3px">.md</code> file in this folder as you type, and new <code style="font-family:var(--f-mono);font-size:11px;background:var(--c-raised);padding:1px 5px;border-radius:3px">.md</code> files added there show up here. Unlinking stops syncing; nothing is deleted.
+      </p>
+      <div class="modal-actions">
+        <button class="btn ghost" style="color:var(--c-danger);margin-right:auto" id="sync-status-unlink">Unlink folder</button>
+        <button class="btn" id="sync-status-now">Sync now</button>
+        <button class="btn primary" id="sync-status-done">Done</button>
+      </div>
+    </div>`;
+  el.querySelector('#sync-status-folder').textContent = '📁 ' + (_syncHandle?.name ?? 'Linked folder');
+  el.querySelector('#sync-status-count').textContent = S.files.length + (S.files.length === 1 ? ' note' : ' notes');
+  el.querySelector('#sync-status-age').textContent = _syncAgeText() || '—';
+  el.querySelector('#sync-status-unlink').onclick = () => { disconnectSync(); el.remove(); };
+  el.querySelector('#sync-status-now').onclick = () => { syncNow(); };
+  el.querySelector('#sync-status-done').onclick = () => el.remove();
+  document.body.appendChild(el);
+  el.addEventListener('click', e => { if (e.target === el) el.remove(); });
+}
+
+// Safari, Firefox and iOS have no File System Access API: say so, and offer the zip backup.
+function _showSyncUnsupportedModal() {
   const el = document.createElement('div');
   el.className = 'modal-overlay';
   el.innerHTML = `
-    <div class="modal" onclick="event.stopPropagation()" style="max-width:340px">
-      <div class="modal-title">Auto-save Active</div>
-      <div class="modal-label">Linked folder</div>
-      <div style="font-family:var(--f-mono);font-size:13px;color:var(--c-accent);margin-bottom:18px;word-break:break-all">📁 ${esc(folderName)}</div>
+    <div class="modal" onclick="event.stopPropagation()" style="max-width:380px">
+      <div class="modal-title">Folder sync isn't available here</div>
+      <p style="font-size:13px;line-height:1.7;color:var(--c-text2);margin-bottom:14px">
+        Syncing notes to a folder on your device needs Chrome, Edge, Brave or Arc on a computer. This browser doesn't let web pages write to folders.
+      </p>
       <p style="font-size:13px;line-height:1.7;color:var(--c-text2);margin-bottom:18px">
-        Documents are saved as <code style="font-family:var(--f-mono);font-size:12px;background:var(--c-raised);padding:1px 5px;border-radius:3px">.md</code> files in this folder as you type.
+        Notes here live only in this tab, so back them up with a workspace <b>.zip</b> (every note as a <code style="font-family:var(--f-mono);font-size:12px;background:var(--c-raised);padding:1px 5px;border-radius:3px">.md</code> file). Import it again any time.
       </p>
       <div class="modal-actions">
-        <button class="btn ghost danger" style="color:var(--c-danger)" onclick="disconnectSync();this.closest('.modal-overlay').remove()">Disconnect</button>
-        <button class="btn primary" onclick="this.closest('.modal-overlay').remove()">Done</button>
+        <button class="btn ghost" id="sync-unsup-close">Close</button>
+        <button class="btn primary" id="sync-unsup-zip">Export workspace (.zip)</button>
       </div>
     </div>`;
+  el.querySelector('#sync-unsup-close').onclick = () => el.remove();
+  el.querySelector('#sync-unsup-zip').onclick = () => { el.remove(); exportWorkspace(); };
   document.body.appendChild(el);
   el.addEventListener('click', e => { if (e.target === el) el.remove(); });
 }
@@ -3505,7 +3666,13 @@ function showChangelog() {
 
 const CHANGELOG = [
   {
-    ver: 'V5.11', label: 'Current',
+    ver: 'V5.12', label: 'Current',
+    items: [
+      'Folder sync is easy to find: a "Sync to a folder" control sits at the bottom of the file pane. Once linked it shows the folder name and when it last synced, with a "Sync now" button; click it for status and "Unlink folder". If the browser drops access it says "Paused" and "Reconnect" asks for access to the same folder again. On Safari, Firefox and phones it explains why and offers a workspace .zip backup instead.',
+    ],
+  },
+  {
+    ver: 'V5.11', label: 'Share as HTML file',
     items: [
       'Share a note as one HTML file: "Share as HTML file" in the note\'s "⋯" menu. The file holds the app and the note, so whoever you send it to just double-clicks it and the note opens in the editor, offline, with nothing to install. On phones it opens the share sheet.',
     ],
@@ -3725,9 +3892,10 @@ function init() {
   if (window.innerWidth > 767) openDrawer();
 
   // Show sync button on supported browsers
-  if ('showDirectoryPicker' in window) {
+  if (_syncSupported()) {
     document.getElementById('btn-sync').style.display = '';
   }
+  renderSyncPanel();
 
   // A shared copy (see buildShareHtml) is a standalone file: open its note, no service worker.
   if (!loadSharedNote()) registerServiceWorker();
