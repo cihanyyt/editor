@@ -8,7 +8,7 @@
 // When you add/rename/update a file in ./vendor or ./icons, update PRECACHE and bump
 // CACHE so installed copies fetch the new files. tests/run-tests.sh checks that every
 // vendored file is listed here.
-const CACHE = 'editorapp-v5.9';
+const CACHE = 'editorapp-v5.10';
 
 const PRECACHE = [
   './',
@@ -83,7 +83,7 @@ async function networkFirst(req) {
   const cache = await caches.open(CACHE);
   try {
     const res = await withTimeout(fetch(req), NETWORK_TIMEOUT_MS);
-    if (res.ok) cache.put('index.html', res.clone());
+    if (res.ok && isAppPage(req, res)) cache.put('index.html', res.clone());
     return res;
   } catch (_) {
     // The app is a single page, so any navigation falls back to the latest index.html.
@@ -91,6 +91,15 @@ async function networkFirst(req) {
         || (await cache.match(req, { ignoreSearch: true }))
         || Response.error();
   }
+}
+
+// Only the app page itself may become the offline copy. Opening README.md or a vendor file
+// in a tab is a navigation too, and caching that as index.html would replace the app offline.
+function isAppPage(req, res) {
+  const scope = new URL(self.registration.scope).pathname;
+  const path  = new URL(req.url).pathname;
+  return (path === scope || path === scope + 'index.html')
+      && /^text\/html\b/i.test(res.headers.get('content-type') || '');
 }
 
 async function cacheFirst(req) {

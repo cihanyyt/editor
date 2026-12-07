@@ -9,11 +9,12 @@ unmodified from the npm packages (and Google Fonts) — there is no build step.
 | `marked.min.js` | marked@9.1.6 | `marked.min.js` | MIT |
 | `turndown.js` | turndown@7.1.2 | `dist/turndown.js` (browser build, unminified) | MIT |
 | `jszip.min.js` | jszip@3.10.1 | `dist/jszip.min.js` | MIT or GPLv3 |
-| `purify.min.js` | dompurify@3.4.16 | `dist/purify.min.js` | Apache-2.0 or MPL-2.0 |
+| `purify.min.js` | dompurify@3.5.1 | `dist/purify.min.js` | Apache-2.0 or MPL-2.0 |
 | `fonts/*.woff2`, `fonts/fonts.css` | Google Fonts: Inter, JetBrains Mono, Merriweather, Syne | `fonts.googleapis.com/css2` (woff2, all subsets) | SIL OFL 1.1 |
 
-`quill.min.js`, `marked.min.js`, `jszip.min.js` and `purify.min.js` are byte-identical
-to the cdnjs files the app used before (same SRI hashes).
+`quill.min.js`, `marked.min.js` and `jszip.min.js` are byte-identical to the cdnjs files
+the app used before (same SRI hashes). `purify.min.js` was updated to 3.5.1 from the npm
+package (3.4.16 is covered by an advisory for versions before 3.5.0).
 
 Licence texts are in `licenses/`.
 
