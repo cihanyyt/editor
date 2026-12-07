@@ -9,7 +9,7 @@
      out with fetch/XHR, embed frames or plugins, or retarget relative URLs / form posts.
      'unsafe-inline' is still needed for the app's inline <script> and onclick handlers. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
-<title>editorapp V5.10</title>
+<title>editorapp V5.11</title>
 <meta name="theme-color" content="#f5f3ee">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -1022,10 +1022,14 @@ body.reading-mode .ql-container { border-top: 2px solid var(--c-accent) !importa
 <input type="file" id="workspace-file-input" accept=".zip" onchange="handleImportWorkspace(event)">
 
 <script>
+// The page exactly as it was loaded, captured before init() changes anything.
+// "Share as HTML file" builds its self-contained copy from this.
+const APP_SOURCE_HTML = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+
 // ═══════════════════════════════════════════════════════════
 // STATE
 // ═══════════════════════════════════════════════════════════
-const APP_VERSION = 'V5.10';
+const APP_VERSION = 'V5.11';
 // Markdown files in the repo root to load automatically on startup.
 // Adjust this list to match the .md files alongside index.html.
 const PRELOAD_FILES = [];   // no files auto-loaded on startup — terminal welcome shown instead
@@ -2872,6 +2876,7 @@ function rowMenuItems(type, id) {
     { label: 'Rename…',   run: () => promptRenameFile(id) },
     { label: 'Move to…',  run: () => promptMove('file', id) },
     { label: 'Duplicate', run: () => duplicateFile(id) },
+    { label: 'Share as HTML file', run: () => shareFile(id) },
     null,
     { label: 'Delete',    run: () => deleteFile(id), danger: true },
   ];
@@ -3151,6 +3156,155 @@ function zipEntryText(entry, limit) {
   });
 }
 
+// ═══════════════════════════════════════════════════════════
+// SHARE A NOTE AS ONE HTML FILE
+// ═══════════════════════════════════════════════════════════
+// The shared file is this app with every library, stylesheet and font inlined,
+// plus one note as markdown in <script type="application/json" id="shared-note">.
+// It opens from disk (double-click) with no network and loads the note on start.
+// The note goes through mdToHtml() like any imported markdown, so it is sanitised.
+const SHARE_MIME = { woff2: 'font/woff2', woff: 'font/woff', svg: 'image/svg+xml', png: 'image/png' };
+
+async function fetchAsset(path, binary) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error(path + ': HTTP ' + r.status);
+  return binary ? new Uint8Array(await r.arrayBuffer()) : r.text();
+}
+
+function bytesToBase64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+async function assetDataUri(path, load) {
+  const ext = (path.split(/[?#]/)[0].match(/\.([a-z0-9]+)$/i) || [])[1]?.toLowerCase();
+  return 'data:' + (SHARE_MIME[ext] || 'application/octet-stream') + ';base64,' + bytesToBase64(await load(path, true));
+}
+
+// Text that goes inside an inline <script>/<style> must not close the element early.
+function inlineText(text, tag, path) {
+  // A comment opener followed by a script opener would change how the browser finds the end of
+  // the element. (Patterns are built from pieces: written out literally, they would do exactly
+  // that to this app's own inline script.)
+  if (tag === 'script' && text.includes('<' + '!--') && new RegExp('<' + 'script', 'i').test(text)) throw new Error(path + ' cannot be inlined safely');
+  return text.replace(new RegExp('</(' + tag + ')', 'gi'), '<\\/$1');
+}
+
+// fonts.css repeats each font file once per weight (variable fonts). Merge those rules into
+// one with a weight range, so each file is embedded once instead of up to five times.
+function mergeFontFaces(css) {
+  const groups = new Map();
+  const out = css.replace(/@font-face\s*\{([^}]*)\}/g, (m, body) => {
+    const w = body.match(/font-weight:\s*(\d+)(?:\s+(\d+))?\s*;/);
+    if (!w) return m;
+    const key = body.replace(w[0], '').replace(/\s+/g, ' ').trim();
+    const g = groups.get(key);
+    const lo = +w[1], hi = +(w[2] || w[1]);
+    if (g) { g.lo = Math.min(g.lo, lo); g.hi = Math.max(g.hi, hi); return ''; }
+    const marker = '\u0000ff' + groups.size + '\u0000';
+    groups.set(key, { body, weight: w[0], lo, hi, marker });
+    return marker;
+  });
+  let merged = out;
+  for (const g of groups.values()) {
+    const weight = 'font-weight: ' + (g.lo === g.hi ? g.lo : g.lo + ' ' + g.hi) + ';';
+    merged = merged.replace(g.marker, '@font-face {' + g.body.replace(g.weight, weight) + '}');
+  }
+  return merged;
+}
+
+async function inlineCssUrls(css, cssPath, load) {
+  css = mergeFontFaces(css);
+  const dir = cssPath.includes('/') ? cssPath.slice(0, cssPath.lastIndexOf('/') + 1) : '';
+  const urls = new Set();
+  css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (_, q, u) => { if (!/^(data:|[a-z][a-z\d+\-.]*:|\/|#)/i.test(u)) urls.add(u); });
+  const map = new Map();
+  for (const u of urls) map.set(u, await assetDataUri(dir + u, load));
+  return css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (m, q, u) => map.has(u) ? 'url(' + map.get(u) + ')' : m);
+}
+
+// load(path, binary) → string | Uint8Array; tests pass an in-memory stand-in.
+async function buildShareHtml(file, load = fetchAsset) {
+  const doc = new DOMParser().parseFromString(APP_SOURCE_HTML, 'text/html');
+  doc.querySelectorAll('link[rel="manifest"], link[rel="apple-touch-icon"], #shared-note').forEach(n => n.remove());
+  for (const link of doc.querySelectorAll('link[rel="icon"][href]')) {
+    const href = link.getAttribute('href');
+    if (!href.startsWith('data:')) link.setAttribute('href', await assetDataUri(href, load));
+  }
+  for (const link of doc.querySelectorAll('link[rel="stylesheet"][href]')) {
+    const href = link.getAttribute('href');
+    const style = doc.createElement('style');
+    style.textContent = inlineText(await inlineCssUrls(await load(href, false), href, load), 'style', href);
+    link.replaceWith(style);
+  }
+  for (const script of doc.querySelectorAll('script[src]')) {
+    const src = script.getAttribute('src');
+    const inline = doc.createElement('script');
+    inline.textContent = inlineText(await load(src, false), 'script', src);
+    script.replaceWith(inline);
+  }
+  // Same policy as the app; fonts now come from data: URIs instead of vendor/fonts.
+  const csp = doc.querySelector('meta[http-equiv="Content-Security-Policy"]');
+  if (csp) csp.setAttribute('content', csp.getAttribute('content').replace(/font-src 'self'(?! data:)/, "font-src 'self' data:"));
+
+  const md = file._srcMd !== undefined ? file._srcMd : htmlToMd(file.htmlContent || '');
+  const note = doc.createElement('script');
+  note.type = 'application/json';
+  note.id = 'shared-note';
+  // "<" escaped as \u003c (still valid JSON), so the note can never close the <script>.
+  note.textContent = JSON.stringify({ v: 1, name: file.name, md }).replace(/</g, '\\u003c');
+  doc.head.appendChild(note);
+  return '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
+}
+
+function shareFileName(name) {
+  return (String(name).replace(/\.(md|markdown|txt)$/i, '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim() || 'note') + '.html';
+}
+
+async function shareFile(id) {
+  const file = getFile(id);
+  if (!file) return null;
+  if (id === S.activeTab) flushContent();
+  let html;
+  try {
+    html = await buildShareHtml(file);
+  } catch (err) {
+    console.warn('Share failed:', err);
+    alert(location.protocol === 'file:'
+      ? 'Sharing as an HTML file needs the app opened from its web address (e.g. GitHub Pages) or from a shared file. When the app is opened straight from disk, the browser does not let it read its own library files.'
+      : 'Could not build the shared file: ' + err.message);
+    return null;
+  }
+  const filename = shareFileName(file.name);
+  const blob = new Blob([html], { type: 'text/html' });
+  // Phones: offer the system share sheet (Messages, mail, …) when it takes files.
+  if (window.matchMedia?.('(hover: none)').matches && navigator.canShare) {
+    const f = new File([blob], filename, { type: 'text/html' });
+    if (navigator.canShare({ files: [f] })) {
+      try { await navigator.share({ files: [f], title: file.name }); return html; }
+      catch (err) { if (err.name === 'AbortError') return html; }   // else fall back to download
+    }
+  }
+  dl(filename, blob);
+  return html;
+}
+
+// Startup of a shared file: open the note it carries.
+function loadSharedNote() {
+  const el = document.getElementById('shared-note');
+  if (!el) return null;
+  let data;
+  try { data = JSON.parse(el.textContent); } catch { return null; }
+  if (!data || typeof data.md !== 'string' || data.md.length > MAX_MD_BYTES) return null;
+  const name = (typeof data.name === 'string' && data.name.trim()) ? data.name.trim().slice(0, 200) : 'Shared note.md';
+  const file = { id: uid(), name, folderId: null, htmlContent: mdToHtml(data.md), lastModified: Date.now() };
+  S.files.push(file);
+  renderTree();
+  openFile(file.id);
+  return file;
+}
+
 function dl(filename, blob) {
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: filename });
   document.body.appendChild(a);
@@ -3351,7 +3505,13 @@ function showChangelog() {
 
 const CHANGELOG = [
   {
-    ver: 'V5.10', label: 'Current',
+    ver: 'V5.11', label: 'Current',
+    items: [
+      'Share a note as one HTML file: "Share as HTML file" in the note\'s "⋯" menu. The file holds the app and the note, so whoever you send it to just double-clicks it and the note opens in the editor, offline, with nothing to install. On phones it opens the share sheet.',
+    ],
+  },
+  {
+    ver: 'V5.10', label: 'Security hardening',
     items: [
       'Importing a workspace zip is safe against "zip bombs": a note that unpacks past 10 MB, more than 200 MB in total, or more than 5000 entries is refused, and your current notes stay as they were if an import fails.',
       'Images from the web in a note no longer load (they could tell a server when you opened the note). Images embedded in the note still show, and the image link is kept in the markdown.',
@@ -3569,7 +3729,8 @@ function init() {
     document.getElementById('btn-sync').style.display = '';
   }
 
-  registerServiceWorker();
+  // A shared copy (see buildShareHtml) is a standalone file: open its note, no service worker.
+  if (!loadSharedNote()) registerServiceWorker();
 }
 
 // Offline support: the service worker (sw.js) caches the app shell and ./vendor.
