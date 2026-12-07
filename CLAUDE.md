@@ -10,7 +10,7 @@ A single-file, mobile-first documentation editor. The **entire application lives
 | Turndown | 7.1.2 | HTML → Markdown conversion |
 | Marked | 9.1.6 | Markdown → HTML conversion |
 | JSZip | 3.10.1 | Workspace zip export/import |
-| DOMPurify | 3.4.16 | HTML sanitization (XSS) |
+| DOMPurify | 3.5.1 | HTML sanitization (XSS) |
 
 ## Architecture
 
@@ -46,7 +46,8 @@ Nothing is persisted to localStorage — workspace lives in memory and is export
 - **Never assign `quill.root.innerHTML`.** Load content with `dangerouslyPasteHTML` / `setContents(clipboard.convert(...))` so it is reduced to registered formats. `initQuill()` also runs `DOMPurify.sanitize(html)` (default config, keeps `ql-*` classes) first, because Quill 1.3.7's converter parses HTML in a live DOM node where `onerror` handlers would fire.
 - `TableBlot` stores raw inner HTML outside Quill's format model, so `TableBlot.create` re-sanitizes with `PURIFY_CFG` and moves the resulting DOM nodes in (no `innerHTML` re-serialisation). Any new BlockEmbed that stores HTML must do the same.
 - `TD.escape` is overridden to backslash-escape tag-like `<`, so text that *displays* HTML never becomes markup after a Turndown → marked round trip.
-- Zip export/import strips `.`/`..` and path separators from segments (`safeSeg`, import filter); imports are size-capped (`MAX_MD_BYTES`, `MAX_ZIP_BYTES`).
+- Zip export/import strips `.`/`..` and path separators from segments (`safeSeg`, import filter); imports are size-capped (`MAX_MD_BYTES`, `MAX_ZIP_BYTES`). Zip entries are read with `zipEntryText(entry, limit)`, which counts the bytes actually coming out of the decompressor (header sizes can lie) and stops past the cap; a zip may also hold at most `MAX_ZIP_ENTRIES` entries and `MAX_ZIP_UNPACKED` bytes in total. `handleImportWorkspace` builds the new folders/files on the side and swaps them into `S` only after every note was read, so a failed import leaves the workspace untouched.
+- A `Content-Security-Policy` `<meta>` tag is the second barrier: `img-src 'self' data: blob:` (web images in notes don't load, so no tracking pixels; the link stays in the note), `connect-src 'self'`, `object-src`/`frame-src`/`base-uri`/`form-action 'none'`. `script-src` still needs `'unsafe-inline'` for the inline app script and `onclick` attributes. Anything new that loads from another origin must be vendored instead; don't loosen the policy.
 
 **Two separate debounce timers:**
 - `mdSyncTimer` — quill → markdown pane (150ms debounce, reads `quill.root.innerHTML` directly)
@@ -178,6 +179,6 @@ All four (incl. Syne, the UI font `--f-ui`) are self-hosted from `vendor/fonts/`
 - Protocol-less link values (`www.example.com`) stored by Quill must be opened using the raw `getAttribute('href')` + scheme-prefix logic, not `a.href` (DOM property). Using `a.href` resolves them as relative paths against the page's base URL and sends the user to the wrong location.
 - Light mode is the default. `:root` holds light colours; `html[data-theme="dark"]` overrides them. The `_isDark` JS flag starts as `false`. Swapping back to dark-default requires changing all three in tandem.
 - Scrollbars are hidden globally via `* { scrollbar-width: none }` + `*::-webkit-scrollbar { display: none }`. Do not add per-element scrollbar rules — they are superseded by the global rule and create maintenance noise.
-- **Offline / service worker.** No `<script>`/`<link>` may point at a CDN — vendor it instead and add it to `PRECACHE` in `sw.js`. Navigations are network-first (3s timeout, falls back to cached `index.html`), everything else same-origin is cache-first, so **bump `CACHE` in `sw.js` whenever a vendor/icon file changes** or installed copies keep the old one. `index.html` itself doesn't need a bump. `registerServiceWorker()` only runs on `http(s):` — `file://` can't use service workers but already loads everything from disk.
+- **Offline / service worker.** No `<script>`/`<link>` may point at a CDN — vendor it instead and add it to `PRECACHE` in `sw.js`. Navigations are network-first (3s timeout, falls back to cached `index.html`), everything else same-origin is cache-first, so **bump `CACHE` in `sw.js` whenever a vendor/icon file changes** or installed copies keep the old one. `index.html` itself doesn't need a bump. Only a navigation to the scope root or `index.html` that returns `text/html` is stored as the offline `index.html` (`isAppPage`); opening README.md or a vendor file in a tab must not replace the app. `registerServiceWorker()` only runs on `http(s):` — `file://` can't use service workers but already loads everything from disk.
 - **Versioning.** `APP_VERSION` and `<title>` must match, and every user-visible change gets a line in `CHANGELOG` (newest first, only the top entry labelled `'Current'`). V5.7/V5.8 and the first PRs after them once shipped without entries.
 - `showLeaveWarning()` provides a custom "Export Workspace" modal for programmatic triggers (e.g. future keyboard shortcuts). It is distinct from the `beforeunload` native dialog and must not be called inside a `beforeunload` handler.

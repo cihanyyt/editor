@@ -78,7 +78,7 @@ All dependencies and fonts are bundled in `vendor/` — no `npm install`, no CDN
 | [Turndown](https://github.com/mixmark-io/turndown) | 7.1.2 | HTML → Markdown |
 | [Marked](https://marked.js.org) | 9.1.6 | Markdown → HTML |
 | [JSZip](https://stuk.github.io/jszip) | 3.10.1 | Workspace zip export/import |
-| [DOMPurify](https://github.com/cure53/DOMPurify) | 3.4.16 | HTML sanitization of imported Markdown |
+| [DOMPurify](https://github.com/cure53/DOMPurify) | 3.5.1 | HTML sanitization of imported Markdown |
 
 ---
 

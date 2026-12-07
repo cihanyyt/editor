@@ -4,7 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="referrer" content="no-referrer">
-<title>editorapp V5.9</title>
+<!-- Content Security Policy: a second barrier behind DOMPurify. Everything the app needs is
+     same-origin (vendor/), so a hostile note can't load web images (tracking pixels), call
+     out with fetch/XHR, embed frames or plugins, or retarget relative URLs / form posts.
+     'unsafe-inline' is still needed for the app's inline <script> and onclick handlers. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<title>editorapp V5.10</title>
 <meta name="theme-color" content="#f5f3ee">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -1020,7 +1025,7 @@ body.reading-mode .ql-container { border-top: 2px solid var(--c-accent) !importa
 // ═══════════════════════════════════════════════════════════
 // STATE
 // ═══════════════════════════════════════════════════════════
-const APP_VERSION = 'V5.9';
+const APP_VERSION = 'V5.10';
 // Markdown files in the repo root to load automatically on startup.
 // Adjust this list to match the .md files alongside index.html.
 const PRELOAD_FILES = [];   // no files auto-loaded on startup — terminal welcome shown instead
@@ -1138,12 +1143,14 @@ TD.addRule('table', {
 const uid       = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6);
 const getFile   = id => S.files.find(f => f.id === id);
 const getFolder = id => S.folders.find(f => f.id === id);
-const esc       = s  => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const esc       = s  => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const mdExt     = n  => n.endsWith('.md') ? n : n + '.md';
 // One zip path segment: no separators, never "." or ".." (prevents zip-slip on extraction)
 const safeSeg   = n  => n.replace(/[\/\\]/g, '_').replace(/^\.{1,2}$/, '_');
 const MAX_MD_BYTES  = 10 * 1024 * 1024;   // per-file import cap
-const MAX_ZIP_BYTES = 50 * 1024 * 1024;   // workspace import cap
+const MAX_ZIP_BYTES = 50 * 1024 * 1024;   // workspace import cap (zip file size)
+const MAX_ZIP_UNPACKED = 200 * 1024 * 1024; // all notes in a zip together, unpacked
+const MAX_ZIP_ENTRIES  = 5000;              // files + folders in a zip
 function tooLarge(f, max) {
   if (f.size <= max) return false;
   alert(`${f.name} is too large to import (limit ${max / 1024 / 1024} MB).`);
@@ -3076,39 +3083,72 @@ function handleImportWorkspace(e) {
   if (!f || tooLarge(f, MAX_ZIP_BYTES)) return;
   const n = S.files.length;
   if (n && !confirm(`Replace your ${n} note${n === 1 ? '' : 's'} with the contents of "${f.name}"?\n\nExport your workspace first if you want to keep them.`)) return;
-  JSZip.loadAsync(f).then(zip => {
-    S.folders = []; S.files = []; S.openTabs = []; S.activeTab = null; quill = null;
-    treeExpandedFiles.clear();
-    const folderMap = {}, promises = [];
+  // Build the new workspace on the side and swap it in only when every note has been read,
+  // so a broken or hostile zip leaves the current notes untouched.
+  JSZip.loadAsync(f).then(async zip => {
+    const folders = [], files = [], folderMap = {}, entries = [];
     const folderFor = parts => {
       let parentId = null;
       parts.forEach((part, i) => {
         const key = parts.slice(0, i + 1).join('/');
         if (!folderMap[key]) {
           const folder = { id: uid(), name: part, parentId, collapsed: false };
-          S.folders.push(folder);
+          folders.push(folder);
           folderMap[key] = folder.id;
         }
         parentId = folderMap[key];
       });
       return parentId;
     };
-    zip.forEach((path, entry) => {
-      if (!entry.dir && !path.endsWith('.md')) return;
+    zip.forEach((path, entry) => entries.push([path, entry]));
+    if (entries.length > MAX_ZIP_ENTRIES) throw new Error(`the zip has ${entries.length} entries (limit ${MAX_ZIP_ENTRIES}).`);
+    let total = 0;
+    for (const [path, entry] of entries) {
+      if (!entry.dir && !path.endsWith('.md')) continue;
       // Drop empty, "." and ".." segments so a crafted zip can't create traversal folders
       const parts  = path.split(/[\/\\]/).filter(p => p && p !== '.' && p !== '..');
-      if (!parts.length) return;
-      if (entry.dir) { folderFor(parts); return; }   // keeps empty folders
+      if (!parts.length) continue;
+      if (entry.dir) { folderFor(parts); continue; }   // keeps empty folders
       const fname  = parts.pop();
       const parentId = folderFor(parts);
-      promises.push(entry.async('string').then(md => {
-        S.files.push({ id: uid(), name: fname, folderId: parentId, htmlContent: mdToHtml(md), lastModified: Date.now() });
-      }));
-    });
-    Promise.all(promises).then(() => {
-      showEmptyState(); renderTree(); renderTabs(); updateNav();
-    });
+      const md = await zipEntryText(entry, Math.min(MAX_MD_BYTES, MAX_ZIP_UNPACKED - total));
+      total += md.length;
+      files.push({ id: uid(), name: fname, folderId: parentId, htmlContent: mdToHtml(md), lastModified: Date.now() });
+    }
+    S.folders = folders; S.files = files; S.openTabs = []; S.activeTab = null; quill = null;
+    treeExpandedFiles.clear();
+    showEmptyState(); renderTree(); renderTabs(); updateNav();
   }).catch(err => alert('Import failed: ' + err.message));
+}
+
+// Read one zip entry as text, giving up as soon as it unpacks past `limit` bytes. The sizes
+// in a zip's headers can lie, so this counts what actually comes out of the decompressor
+// (a 600 KB zip can hold a 600 MB note).
+function zipEntryText(entry, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0, done = false;
+    const stream = entry.internalStream('uint8array');
+    stream.on('data', chunk => {
+      if (done) return;
+      size += chunk.length;
+      if (size > limit) {
+        done = true; stream.pause();
+        reject(new Error(`"${entry.name}" unpacks to more than ${Math.round(limit / 1024 / 1024)} MB.`));
+        return;
+      }
+      chunks.push(chunk);
+    }).on('error', err => { if (!done) { done = true; reject(err); } })
+      .on('end', () => {
+        if (done) return;
+        done = true;
+        const bytes = new Uint8Array(size);
+        let at = 0;
+        for (const c of chunks) { bytes.set(c, at); at += c.length; }
+        resolve(new TextDecoder().decode(bytes));
+      })
+      .resume();
+  });
 }
 
 function dl(filename, blob) {
@@ -3311,7 +3351,17 @@ function showChangelog() {
 
 const CHANGELOG = [
   {
-    ver: 'V5.9', label: 'Current',
+    ver: 'V5.10', label: 'Current',
+    items: [
+      'Importing a workspace zip is safe against "zip bombs": a note that unpacks past 10 MB, more than 200 MB in total, or more than 5000 entries is refused, and your current notes stay as they were if an import fails.',
+      'Images from the web in a note no longer load (they could tell a server when you opened the note). Images embedded in the note still show, and the image link is kept in the markdown.',
+      'A Content Security Policy blocks a note from calling out to other sites, embedding frames or plugins.',
+      'Offline copy: opening another file from the site (e.g. README.md) in a tab no longer replaces the app in the offline cache.',
+      'DOMPurify updated to 3.5.1.',
+    ],
+  },
+  {
+    ver: 'V5.9', label: 'Offline, search, folder sync',
     items: [
       'Works fully offline: Quill, Marked, Turndown, JSZip, DOMPurify and all fonts are bundled with the app.',
       'Installable as an app (web app manifest + service worker) when served over https, e.g. GitHub Pages.',
