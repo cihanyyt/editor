@@ -880,6 +880,12 @@
     assert(note.md === md && note.name === '</script>.md', 'note changed: ' + JSON.stringify(note));
   });
 
+  test('studio look: off by default, only on with ?look=studio', async () => {
+    assert(!document.documentElement.hasAttribute('data-look'), 'data-look set without the opt-in');
+    assert(applyStudioLook() === false, 'applyStudioLook() turned on without ?look=studio');
+    assert(!/data-look/.test(APP_SOURCE_HTML.match(/<html[^>]*>/i)[0]), 'shared copies would inherit the studio look');
+  });
+
   test('share: a shared copy opens its note on start (sanitised)', async () => {
     S.files = []; S.folders = []; S.openTabs = []; S.activeTab = null;
     const el = Object.assign(document.createElement('script'), { type: 'application/json', id: 'shared-note' });
