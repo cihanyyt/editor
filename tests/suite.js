@@ -630,6 +630,21 @@
     closeModals();
   });
 
+  test('sync button: top bar pill reads Sync, then "Synced … ago", then Reconnect', async () => {
+    resetWorkspace([], [{ id: 's1', name: 'a.md', folderId: null, htmlContent: '<p>a</p>', lastModified: 0 }]);
+    const btn = document.getElementById('btn-sync'), label = () => document.getElementById('sync-label').textContent;
+    assert(getComputedStyle(btn).display !== 'none', 'top bar sync button hidden');
+    assert(label() === 'Sync', 'label: ' + label());
+    await connectSync(memDir());
+    assert(/^Synced .*(ago|now)$/.test(label()), 'label: ' + label());
+    _lastSyncTime = Date.now() - 125000; _updateSyncAge();
+    assert(label() === 'Synced 2m ago', 'label: ' + label());
+    _syncActive = false; updateSyncButton();
+    assert(label() === 'Reconnect', 'label: ' + label());
+    disconnectSync();
+    assert(label() === 'Sync', 'label after unlink: ' + label());
+  });
+
   test('sync panel: "Sync now" writes every note to the folder', async () => {
     resetWorkspace([], [{ id: 's1', name: 'a.md', folderId: null, htmlContent: '<p>a</p>', lastModified: 0 }]);
     const disk = memDir();

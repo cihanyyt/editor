@@ -327,7 +327,9 @@ body.split-active #md-pane { width: 40%; }
   }
 
   /* Icon strip: pushed to right, shows read + markdown by default, rest swipe-accessible */
-  #nav-actions { overflow-x: auto; max-width: calc(2 * 44px); margin-left: auto; }
+  #nav-actions { overflow-x: auto; max-width: min(calc(2 * 44px), calc(100vw - 250px)); margin-left: auto; }
+  /* Sync stays in view on phones, right of the strip, short label ("Sync", "12s", "Paused") */
+  #navbar #btn-sync { margin: 0 4px 0 2px; padding: 0 8px; font-size: 10px; }
 
   /* Larger touch targets */
   .tree-row { min-height: 40px; }
@@ -719,24 +721,24 @@ body.drawer-open #drawer { width: var(--sb-w); }
 .modal input:focus { border-color: var(--c-accent); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
-/* ─── SYNC BUTTON STATES ─────────────────────────────────── */
-/* .active (teal) is inherited from .nav-btn.active — folder linked */
-#btn-sync { flex-direction: column; gap: 1px; }
-#btn-sync[data-state="reconnect"] { color: var(--c-accent2); }
-#btn-sync[data-state="reconnect"]::after {
-  content: ''; position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%);
-  width: 16px; height: 2px; background: var(--c-accent2); border-radius: 2px;
+/* ─── SYNC BUTTON (navbar) ──────────────────────────────── */
+/* A labelled pill like #btn-split: "Sync" → "Synced 12s ago" → "Reconnect". */
+#btn-sync {
+  width: auto; height: 36px; padding: 0 11px 0 9px; gap: 6px;
+  border: 1.5px solid var(--c-border); border-radius: 8px;
+  font-family: var(--f-ui); font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
+  white-space: nowrap;
 }
+#btn-sync::after { display: none; }
+#btn-sync { margin-left: auto; margin-right: 8px; }
+#btn-sync svg { width: 16px; height: 16px; }
+#btn-sync.active { border-color: var(--c-accent); color: var(--c-accent); background: var(--c-accent-dim); }
+#btn-sync[data-state="reconnect"] { border-color: var(--c-accent2); color: var(--c-accent2); }
 @keyframes sync-spin {
   to { transform: rotate(360deg); }
 }
 #btn-sync.syncing #sync-icon { animation: sync-spin 1s linear infinite; transform-origin: center; }
-#sync-age {
-  font-size: 9px; font-family: var(--f-mono); line-height: 1;
-  color: var(--c-accent); opacity: 0; pointer-events: none;
-  transition: opacity 0.2s;
-}
-#btn-sync.active #sync-age { opacity: 1; }
+#sync-label { font-variant-numeric: tabular-nums; }
 
 /* ─── SCROLLBAR GLOBAL — hidden but scrollable ───────────── */
 * { scrollbar-width: none; }
@@ -887,15 +889,6 @@ body.reading-mode .ql-container { border-top: 2px solid var(--c-accent) !importa
         </div>
       </div>
 
-      <button class="nav-btn" id="btn-sync" onclick="initSync()" title="Link local folder for auto-save" style="display:none">
-        <svg id="sync-icon" viewBox="0 0 24 24">
-          <polyline points="23 4 23 10 17 10"/>
-          <polyline points="1 20 1 14 7 14"/>
-          <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/>
-        </svg>
-        <span id="sync-age"></span>
-      </button>
-
       <button class="nav-btn" id="btn-wide" onclick="toggleWide()" title="Wide view">
         <svg id="wide-icon" viewBox="0 0 24 24">
           <path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3"/>
@@ -913,6 +906,15 @@ body.reading-mode .ql-container { border-top: 2px solid var(--c-accent) !importa
       </button>
     </div>
 
+    <!-- Sync pill sits at the right end of the bar, clear of the centred brand -->
+      <button class="nav-btn" id="btn-sync" onclick="initSync()" title="Sync notes to a folder on this device">
+        <svg id="sync-icon" viewBox="0 0 24 24">
+          <polyline points="23 4 23 10 17 10"/>
+          <polyline points="1 20 1 14 7 14"/>
+          <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/>
+        </svg>
+        <span id="sync-label">Sync</span>
+      </button>
   </nav>
 
   <!-- ── MAIN AREA: DRAWER + CONTENT SIDE BY SIDE ── -->
@@ -1654,20 +1656,24 @@ function _syncAgeText() {
   return Math.floor(secs / 3600) + 'h ago';
 }
 function _updateSyncAge() {
-  const el = document.getElementById('sync-age');
-  if (el) {
-    if (!_lastSyncTime || !_syncActive) el.textContent = '';
-    else {
-      const secs = Math.floor((Date.now() - _lastSyncTime) / 1000);
-      el.textContent = secs < 60 ? secs + 's' : Math.floor(secs / 60) + 'm';
-    }
-  }
+  _renderSyncLabel();
   if (_syncActive) {
     const sub = document.getElementById('sync-sub');
-    if (sub) sub.textContent = 'Synced ' + _syncAgeText();
+    if (sub) sub.textContent = 'Synced ' + (_syncAgeText() || 'just now');
     const live = document.getElementById('sync-status-age');
     if (live) live.textContent = _syncAgeText() || '—';
   }
+}
+
+// Navbar pill text. Phones get the short form so the pill fits next to Markdown.
+function _renderSyncLabel() {
+  const el = document.getElementById('sync-label');
+  if (!el) return;
+  const short = typeof isPhoneLayout === 'function' && isPhoneLayout();
+  const age = _syncAgeText() || 'just now';
+  if (_syncActive)      el.textContent = short ? age.replace(' ago', '') : 'Synced ' + age;
+  else if (_syncHandle) el.textContent = short ? 'Paused' : 'Reconnect';
+  else                  el.textContent = 'Sync';
 }
 
 function _syncSupported() { return 'showDirectoryPicker' in window; }
@@ -1690,9 +1696,10 @@ function updateSyncButton() {
       btn.setAttribute('data-state', 'reconnect');
       btn.title = 'Folder sync paused — click to reconnect';
     } else {
-      btn.title = 'Sync to a local folder';
+      btn.title = _syncSupported() ? 'Sync notes to a folder on this device' : 'Folder sync needs Chrome or Edge on a computer';
     }
   }
+  _renderSyncLabel();
   renderSyncPanel();
 }
 
@@ -2097,8 +2104,6 @@ async function disconnectSync() {
   clearTimeout(_syncAllTimer);
   _syncRemovals.clear();
   S.files.forEach(f => { delete f._diskPath; });
-  const ageEl = document.getElementById('sync-age');
-  if (ageEl) ageEl.textContent = '';
   updateSyncButton();
 }
 
@@ -3668,7 +3673,7 @@ const CHANGELOG = [
   {
     ver: 'V5.12', label: 'Current',
     items: [
-      'Folder sync is easy to find: a "Sync to a folder" control sits at the bottom of the file pane. Once linked it shows the folder name and when it last synced, with a "Sync now" button; click it for status and "Unlink folder". If the browser drops access it says "Paused" and "Reconnect" asks for access to the same folder again. On Safari, Firefox and phones it explains why and offers a workspace .zip backup instead.',
+      'Folder sync is easy to find: the top bar has a labelled Sync button on every browser and phone, showing "Synced 12s ago" once a folder is linked, and the bottom of the file pane has a "Sync to a folder" card. Once linked it shows the folder name and when it last synced, with a "Sync now" button; click it for status and "Unlink folder". If the browser drops access it says "Paused" and "Reconnect" asks for access to the same folder again. On Safari, Firefox and phones it explains why and offers a workspace .zip backup instead.',
     ],
   },
   {
@@ -3892,10 +3897,7 @@ function init() {
   if (window.innerWidth > 767) openDrawer();
 
   // Show sync button on supported browsers
-  if (_syncSupported()) {
-    document.getElementById('btn-sync').style.display = '';
-  }
-  renderSyncPanel();
+  updateSyncButton();   // navbar pill + file pane panel, on every browser
 
   // A shared copy (see buildShareHtml) is a standalone file: open its note, no service worker.
   if (!loadSharedNote()) registerServiceWorker();
