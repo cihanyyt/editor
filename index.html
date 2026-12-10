@@ -9,7 +9,7 @@
      out with fetch/XHR, embed frames or plugins, or retarget relative URLs / form posts.
      'unsafe-inline' is still needed for the app's inline <script> and onclick handlers. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
-<title>editorapp V5.11</title>
+<title>editorapp V5.12</title>
 <meta name="theme-color" content="#f5f3ee">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -799,7 +799,7 @@ body.reading-mode .ql-container { border-top: 2px solid var(--c-accent) !importa
 /* ─── MARK / HIGHLIGHT ───────────────────────────────────── */
 .ql-toolbar .ql-mark.ql-active .ql-fill   { fill:   var(--c-accent) !important; }
 .ql-toolbar .ql-mark.ql-active .ql-stroke { stroke: var(--c-accent) !important; }
-/* ─── STUDIO LOOK (internal preview, opt-in with ?look=studio) ───
+/* ─── STUDIO LOOK (default; ?look=classic turns it off) ───
    Monochrome, sharp, sans-serif. Hand-written; no third-party design
    system code, fonts or icons. Uses the vendored Inter + system fonts,
    so it stays fully offline. Everything is scoped to
@@ -1178,7 +1178,7 @@ const APP_SOURCE_HTML = '<!DOCTYPE html>\n' + document.documentElement.outerHTML
 // ═══════════════════════════════════════════════════════════
 // STATE
 // ═══════════════════════════════════════════════════════════
-const APP_VERSION = 'V5.11';
+const APP_VERSION = 'V5.12';
 // Markdown files in the repo root to load automatically on startup.
 // Adjust this list to match the .md files alongside index.html.
 const PRELOAD_FILES = [];   // no files auto-loaded on startup — terminal welcome shown instead
@@ -2212,11 +2212,11 @@ function toggleReadingMode() {
 }
 applyTheme();   // apply on load before first paint
 
-// ─── STUDIO LOOK (internal preview) ───────────────────────
-// Opt-in only: open the app with ?look=studio. Not persisted, not linked
-// from the UI. The look itself is the html[data-look="studio"] CSS block.
+// ─── STUDIO LOOK (default since V5.12) ────────────────────
+// On unless the app is opened with ?look=classic (the pre-V5.12 teal look).
+// Not persisted. The look itself is the html[data-look="studio"] CSS block.
 function applyStudioLook() {
-  if (new URLSearchParams(location.search).get('look') !== 'studio') return false;
+  if (new URLSearchParams(location.search).get('look') === 'classic') return false;
   document.documentElement.setAttribute('data-look', 'studio');
   const inter = document.querySelector('#font-picker-dropdown [data-font^="\'Inter\'"]');
   if (inter) {
@@ -3671,7 +3671,14 @@ function showChangelog() {
 
 const CHANGELOG = [
   {
-    ver: 'V5.11', label: 'Current',
+    ver: 'V5.12', label: 'Current',
+    items: [
+      'New look: black, white and grey, with square corners, thin rules and the Inter font. Dark mode is a plain charcoal version of the same style. Everything still works offline.',
+      'Want the old teal and green-terminal look back? Open the app with ?look=classic at the end of the address.',
+    ],
+  },
+  {
+    ver: 'V5.11', label: 'Share as HTML file',
     items: [
       'Share a note as one HTML file: "Share as HTML file" in the note\'s "⋯" menu. The file holds the app and the note, so whoever you send it to just double-clicks it and the note opens in the editor, offline, with nothing to install. On phones it opens the share sheet.',
     ],
