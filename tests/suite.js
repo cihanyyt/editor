@@ -604,6 +604,95 @@
     disconnectSync();
   });
 
+  // ── Sync panel in the file pane ──
+  const syncPanel = () => document.getElementById('sync-panel');
+  const syncText  = () => document.getElementById('sync-title').textContent + ' | ' + document.getElementById('sync-sub').textContent;
+  const topModal  = () => [...document.querySelectorAll('.modal-overlay')].pop();
+  const closeModals = () => document.querySelectorAll('.modal-overlay').forEach(m => m.remove());
+
+  test('sync panel: off → on (folder name, last synced) → status modal → unlink', async () => {
+    resetWorkspace([], [{ id: 's1', name: 'a.md', folderId: null, htmlContent: '<p>a</p>', lastModified: 0 }]);
+    assert(syncPanel().dataset.state === 'off', 'state: ' + syncPanel().dataset.state);
+    assert(/Sync to a folder/.test(syncText()), syncText());
+    const disk = memDir('My Notes');
+    await connectSync(disk);
+    assert(syncPanel().dataset.state === 'on', 'state: ' + syncPanel().dataset.state);
+    assert(/My Notes/.test(syncText()) && /Synced/.test(syncText()), syncText());
+    assert(getComputedStyle(document.getElementById('sync-now')).display !== 'none', 'Sync now hidden');
+    onSyncPanelClick();
+    const m = topModal();
+    assert(m && m.id === 'sync-status-modal', 'status modal not shown');
+    assert(/My Notes/.test(m.querySelector('#sync-status-folder').textContent), 'folder name missing');
+    m.querySelector('#sync-status-unlink').click();
+    assert(!_syncActive && !_syncHandle, 'still linked after Unlink');
+    assert(syncPanel().dataset.state === 'off', 'state after unlink: ' + syncPanel().dataset.state);
+    assert(diskGet(disk, 'a.md') === 'a', 'unlinking touched the disk');
+    closeModals();
+  });
+
+  test('sync button: top bar pill reads Sync, then "Synced … ago", then Reconnect', async () => {
+    resetWorkspace([], [{ id: 's1', name: 'a.md', folderId: null, htmlContent: '<p>a</p>', lastModified: 0 }]);
+    const btn = document.getElementById('btn-sync'), label = () => document.getElementById('sync-label').textContent;
+    assert(getComputedStyle(btn).display !== 'none', 'top bar sync button hidden');
+    assert(label() === 'Sync', 'label: ' + label());
+    await connectSync(memDir());
+    assert(/^Synced .*(ago|now)$/.test(label()), 'label: ' + label());
+    _lastSyncTime = Date.now() - 125000; _updateSyncAge();
+    assert(label() === 'Synced 2m ago', 'label: ' + label());
+    _syncActive = false; updateSyncButton();
+    assert(label() === 'Reconnect', 'label: ' + label());
+    disconnectSync();
+    assert(label() === 'Sync', 'label after unlink: ' + label());
+  });
+
+  test('sync panel: "Sync now" writes every note to the folder', async () => {
+    resetWorkspace([], [{ id: 's1', name: 'a.md', folderId: null, htmlContent: '<p>a</p>', lastModified: 0 }]);
+    const disk = memDir();
+    await connectSync(disk);
+    disk.kids.delete('a.md');                    // gone from disk, e.g. deleted by hand
+    document.getElementById('sync-now').click();
+    await syncSettled();
+    assert(diskGet(disk, 'a.md') === 'a', 'a.md not rewritten: ' + diskList(disk));
+    disconnectSync();
+  });
+
+  test('sync panel: lost permission shows Paused, Reconnect re-links the same folder', async () => {
+    resetWorkspace([], [{ id: 's1', name: 'a.md', folderId: null, htmlContent: '<p>a</p>', lastModified: 0 }]);
+    const disk = memDir('Work');
+    let asked = 0;
+    disk.requestPermission = async () => { asked++; return 'granted'; };
+    await connectSync(disk);
+    _syncActive = false; updateSyncButton();     // = browser revoked access
+    assert(syncPanel().dataset.state === 'paused', 'state: ' + syncPanel().dataset.state);
+    assert(/Paused/.test(syncText()), syncText());
+    document.getElementById('sync-now').click();   // labelled "Reconnect" here
+    await waitFor(() => _syncActive);
+    assert(asked === 1 && _syncHandle === disk, 'did not ask for the same folder');
+    assert(syncPanel().dataset.state === 'on', 'state: ' + syncPanel().dataset.state);
+    assert(!document.querySelector('.modal-overlay'), 'picker modal shown although permission was granted');
+    disconnectSync();
+  });
+
+  test('sync panel: without folder access (Safari/Firefox) offers a zip backup', async () => {
+    resetWorkspace();
+    const real = window._syncSupported;
+    window._syncSupported = () => false;           // = no showDirectoryPicker
+    try {
+      renderSyncPanel();
+      assert(syncPanel().dataset.state === 'unsupported', 'state: ' + syncPanel().dataset.state);
+      assert(/Chrome/.test(syncText()) && /zip/.test(syncText()), syncText());
+      onSyncPanelClick();
+      const m = topModal();
+      assert(m && /isn't available/.test(m.textContent), 'fallback modal not shown');
+      const zip = m.querySelector('#sync-unsup-zip');
+      assert(zip && /zip/i.test(zip.textContent), 'no zip export button');
+    } finally {
+      window._syncSupported = real;
+      closeModals();
+      renderSyncPanel();
+    }
+  });
+
   // ═════════════════════════════════════════════════════════════════════════
   // SEARCH ACROSS NOTES (drawer box + Ctrl/Cmd+K)
   // ═════════════════════════════════════════════════════════════════════════
