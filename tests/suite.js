@@ -880,6 +880,13 @@
     assert(note.md === md && note.name === '</script>.md', 'note changed: ' + JSON.stringify(note));
   });
 
+  test('studio look: on by default, shared copies get it too', async () => {
+    assert(document.documentElement.getAttribute('data-look') === 'studio', 'data-look is not studio');
+    assert(applyStudioLook() === true, 'applyStudioLook() did not turn on');
+    assert(!/data-look/.test(APP_SOURCE_HTML.match(/<html[^>]*>/i)[0]), 'APP_SOURCE_HTML captured after the look was applied');
+    assert(/look'\) === 'classic'/.test(APP_SOURCE_HTML), 'shared copy lost the ?look=classic switch');
+  });
+
   test('share: a shared copy opens its note on start (sanitised)', async () => {
     S.files = []; S.folders = []; S.openTabs = []; S.activeTab = null;
     const el = Object.assign(document.createElement('script'), { type: 'application/json', id: 'shared-note' });
