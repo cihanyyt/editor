@@ -9,7 +9,7 @@
      out with fetch/XHR, embed frames or plugins, or retarget relative URLs / form posts.
      'unsafe-inline' is still needed for the app's inline <script> and onclick handlers. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
-<title>editorapp V5.12</title>
+<title>editorapp V5.13</title>
 <meta name="theme-color" content="#f5f3ee">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -740,6 +740,9 @@ body.drawer-open #drawer { width: var(--sb-w); }
 #btn-sync.syncing #sync-icon { animation: sync-spin 1s linear infinite; transform-origin: center; }
 #sync-label { font-variant-numeric: tabular-nums; }
 
+/* Smallest phones: drop the version badge so the Sync pill keeps its place */
+@media (max-width: 360px) { #nav-brand .app-ver { display: none; } }
+
 /* ─── SCROLLBAR GLOBAL — hidden but scrollable ───────────── */
 * { scrollbar-width: none; }
 *::-webkit-scrollbar { display: none; }
@@ -836,6 +839,155 @@ body.reading-mode .ql-container { border-top: 2px solid var(--c-accent) !importa
 /* ─── MARK / HIGHLIGHT ───────────────────────────────────── */
 .ql-toolbar .ql-mark.ql-active .ql-fill   { fill:   var(--c-accent) !important; }
 .ql-toolbar .ql-mark.ql-active .ql-stroke { stroke: var(--c-accent) !important; }
+/* ─── STUDIO LOOK (default; ?look=classic turns it off) ───
+   Monochrome, sharp, sans-serif. Hand-written; no third-party design
+   system code, fonts or icons. Uses the vendored Inter + system fonts,
+   so it stays fully offline. Everything is scoped to
+   html[data-look="studio"]; without the attribute nothing changes. */
+html[data-look="studio"] {
+  --c-base:       #ffffff;
+  --c-surface:    #ffffff;
+  --c-raised:     #f2f2f3;
+  --c-border:     #e0e0e3;
+  --c-border-hi:  #9d9da5;
+  --c-accent:     #0e0e12;
+  --c-accent-dim: rgba(14,14,18,0.06);
+  --c-accent2:    #b3122e;
+  --c-text:       #0e0e12;
+  --c-text2:      #4a4a52;
+  --c-text3:      #8b8b94;
+  --c-danger:     #c4122f;
+  --c-code:       #2a2a31;
+  --f-ui:   'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --f-mono: var(--f-ui);   /* UI labels that used mono become sans */
+  --f-code: 'JetBrains Mono', ui-monospace, monospace;
+  --nav-h:  56px;
+  --tab-h:  40px;
+  --studio-r: 4px;
+}
+html[data-look="studio"][data-theme="dark"] {
+  --c-base:       #0e0e12;
+  --c-surface:    #0e0e12;
+  --c-raised:     #1b1b20;
+  --c-border:     #2a2a30;
+  --c-border-hi:  #5c5c66;
+  --c-accent:     #f4f4f6;
+  --c-accent-dim: rgba(244,244,246,0.08);
+  --c-accent2:    #ff5a73;
+  --c-text:       #f4f4f6;
+  --c-text2:      #b4b4bc;
+  --c-text3:      #7a7a84;
+  --c-danger:     #ff5a73;
+  --c-code:       #e6e6ea;
+}
+
+/* Navbar: hairline, letter-spaced wordmark, square-ish controls */
+html[data-look="studio"] #navbar { padding: 0 8px; }
+html[data-look="studio"] #nav-brand {
+  font-size: 12px; font-weight: 600; letter-spacing: 0.32em; text-transform: uppercase;
+}
+html[data-look="studio"] .app-ver {
+  letter-spacing: 0.06em; border-radius: 2px; background: transparent; text-transform: none;
+}
+html[data-look="studio"] .nav-btn { border-radius: var(--studio-r); }
+html[data-look="studio"] .nav-btn.active::after { width: 20px; bottom: 4px; border-radius: 0; }
+html[data-look="studio"] .nav-btn svg { stroke-width: 1.5; }
+html[data-look="studio"] .nav-picker {
+  height: 36px; padding: 0 12px; border-radius: var(--studio-r);
+  font-size: 12px; font-weight: 500;
+}
+html[data-look="studio"] .nav-picker.open { border-color: var(--c-text); color: var(--c-text); }
+html[data-look="studio"] .nav-picker-dropdown { border-radius: var(--studio-r); box-shadow: 0 8px 24px rgba(0,0,0,0.10); }
+html[data-look="studio"] .nav-picker-option { border-radius: 2px; font-size: 13px; }
+
+/* Primary action: solid black (white in dark), no tint */
+html[data-look="studio"] #btn-split {
+  border: 1px solid var(--c-text); border-radius: var(--studio-r);
+  color: var(--c-text); font-size: 12px; font-weight: 600; letter-spacing: 0.02em;
+  padding: 0 14px 0 12px;
+}
+html[data-look="studio"] #btn-split:hover { background: var(--c-raised); border-color: var(--c-text); color: var(--c-text); }
+html[data-look="studio"] #btn-split.active { background: var(--c-text); border-color: var(--c-text); color: var(--c-base); }
+
+/* Tabs: flat, active marked by a 2px underline */
+html[data-look="studio"] #tabbar,
+html[data-look="studio"] #md-tabbar { background: var(--c-surface); }
+html[data-look="studio"] .tab,
+html[data-look="studio"] .md-tab {
+  font-size: 13px; font-weight: 500; padding: 0 16px; border-right: none;
+}
+html[data-look="studio"] .tab.active::before,
+html[data-look="studio"] .md-tab.active::before { top: auto; bottom: 0; height: 2px; background: var(--c-text); }
+html[data-look="studio"] .md-tab.active { color: var(--c-text); }
+
+/* Toolbar: white with a hairline instead of a tinted band */
+html[data-look="studio"] .ql-toolbar.ql-snow { background: var(--c-surface); padding: 8px 16px; }
+html[data-look="studio"] .ql-snow .ql-stroke { stroke-width: 1.6; }
+html[data-look="studio"] .ql-snow .ql-picker-options { border-radius: var(--studio-r); }
+html[data-look="studio"] .ql-snow .ql-picker-label.ql-active,
+html[data-look="studio"] .ql-snow .ql-picker-item.ql-selected { color: var(--c-text) !important; }
+html[data-look="studio"] .ql-snow .ql-picker-label.ql-active .ql-stroke { stroke: var(--c-text) !important; }
+@media (max-width: 767px) { html[data-look="studio"] #navbar { padding: 0 4px; } }
+
+/* Editor typography */
+html[data-look="studio"] .ql-editor { line-height: 1.7; letter-spacing: -0.003em; }
+html[data-look="studio"] .ql-editor h1 {
+  font-size: 2.4em; font-weight: 600; letter-spacing: -0.025em; line-height: 1.15;
+  border-bottom: none; padding-bottom: 0; margin-bottom: 0.5em;
+}
+html[data-look="studio"] .ql-editor h2 {
+  font-size: 1.5em; font-weight: 600; letter-spacing: -0.015em;
+  padding-top: 1.1em; border-top: 1px solid var(--c-border);
+}
+html[data-look="studio"] .ql-editor h3 { font-weight: 600; color: var(--c-text); }
+html[data-look="studio"] .ql-editor em { color: inherit; }
+html[data-look="studio"] .ql-editor a { color: var(--c-text); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+html[data-look="studio"] .ql-editor a:hover { color: var(--c-accent2); }
+html[data-look="studio"] .ql-editor code { font-family: var(--f-code); border-radius: 2px; border: none; }
+html[data-look="studio"] .ql-editor pre.ql-syntax {
+  font-family: var(--f-code); border-radius: var(--studio-r); border: none;
+  background: var(--c-raised); color: var(--c-code);
+}
+html[data-look="studio"] .ql-editor blockquote {
+  border-left: 2px solid var(--c-text); font-style: normal; color: var(--c-text2);
+}
+html[data-look="studio"] .ql-editor table { border-top: 1px solid var(--c-text); }
+html[data-look="studio"] .ql-editor th,
+html[data-look="studio"] .ql-editor td { border: none; border-bottom: 1px solid var(--c-border); padding: 10px 12px 10px 0; }
+html[data-look="studio"] .ql-editor th {
+  background: transparent; font-size: 0.8em; font-weight: 600; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--c-text2);
+}
+
+/* Markdown pane */
+html[data-look="studio"] .md-pane-label { font-family: var(--f-ui); font-weight: 600; letter-spacing: 0.14em; }
+html[data-look="studio"] #md-textarea { font-family: var(--f-code); color: var(--c-text2); }
+
+/* File drawer */
+html[data-look="studio"] .drawer-title { font-weight: 600; letter-spacing: 0.18em; }
+html[data-look="studio"] #search-input { border-radius: var(--studio-r); background: var(--c-raised); border-color: transparent; font-size: 13px; }
+html[data-look="studio"] #search-input:focus { border-color: var(--c-text); background: var(--c-surface); }
+html[data-look="studio"] .search-kbd { border-radius: 2px; }
+html[data-look="studio"] .tree-row { font-size: 14px; }
+html[data-look="studio"] .tree-row.active { background: var(--c-raised); color: var(--c-text); font-weight: 600; }
+html[data-look="studio"] .tree-row.active::before { width: 2px; top: 0; bottom: 0; border-radius: 0; background: var(--c-text); }
+html[data-look="studio"] .row-icon { filter: grayscale(1); opacity: 0.7; }
+html[data-look="studio"] .tree-heading-row { font-size: 12px; }
+html[data-look="studio"] .footer-action-btn {
+  border-radius: var(--studio-r); background: transparent; border-color: var(--c-text);
+  color: var(--c-text); font-size: 12px;
+}
+html[data-look="studio"] .footer-action-btn:hover { background: var(--c-raised); border-color: var(--c-text); }
+html[data-look="studio"] .footer-action-btn.open { background: var(--c-text); color: var(--c-base); border-color: var(--c-text); }
+html[data-look="studio"] .footer-popup,
+html[data-look="studio"] .row-menu { border-radius: var(--studio-r); }
+
+/* Modals and menus: sharp corners, quiet shadow */
+html[data-look="studio"] .modal { border-radius: var(--studio-r); }
+
+/* Empty state: no terminal glow */
+html[data-look="studio"] .empty-terminal,
+html[data-look="studio"] .privacy-terminal { text-shadow: none; color: var(--c-text); font-family: var(--f-ui); }
 </style>
 </head>
 <body>
@@ -1080,7 +1232,7 @@ const APP_SOURCE_HTML = '<!DOCTYPE html>\n' + document.documentElement.outerHTML
 // ═══════════════════════════════════════════════════════════
 // STATE
 // ═══════════════════════════════════════════════════════════
-const APP_VERSION = 'V5.12';
+const APP_VERSION = 'V5.13';
 // Markdown files in the repo root to load automatically on startup.
 // Adjust this list to match the .md files alongside index.html.
 const PRELOAD_FILES = [];   // no files auto-loaded on startup — terminal welcome shown instead
@@ -2228,6 +2380,23 @@ function toggleReadingMode() {
   }
 }
 applyTheme();   // apply on load before first paint
+
+// ─── STUDIO LOOK (default since V5.12) ────────────────────
+// On unless the app is opened with ?look=classic (the pre-V5.12 teal look).
+// Not persisted. The look itself is the html[data-look="studio"] CSS block.
+function applyStudioLook() {
+  if (new URLSearchParams(location.search).get('look') === 'classic') return false;
+  document.documentElement.setAttribute('data-look', 'studio');
+  const inter = document.querySelector('#font-picker-dropdown [data-font^="\'Inter\'"]');
+  if (inter) {
+    setFont(inter.dataset.font);
+    document.getElementById('font-picker-label').textContent = inter.textContent.trim();
+    document.querySelectorAll('#font-picker-dropdown .nav-picker-option').forEach(o => o.classList.toggle('selected', o === inter));
+  }
+  applyTheme();   // refresh theme-color meta for the new palette
+  return true;
+}
+applyStudioLook();
 
 // ─── FONT SIZE ────────────────────────────────────────────
 function setFontSize(value) {
@@ -3671,9 +3840,16 @@ function showChangelog() {
 
 const CHANGELOG = [
   {
-    ver: 'V5.12', label: 'Current',
+    ver: 'V5.13', label: 'Current',
     items: [
       'Folder sync is easy to find: the top bar has a labelled Sync button on every browser and phone, showing "Synced 12s ago" once a folder is linked, and the bottom of the file pane has a "Sync to a folder" card. Once linked it shows the folder name and when it last synced, with a "Sync now" button; click it for status and "Unlink folder". If the browser drops access it says "Paused" and "Reconnect" asks for access to the same folder again. On Safari, Firefox and phones it explains why and offers a workspace .zip backup instead.',
+    ],
+  },
+  {
+    ver: 'V5.12', label: 'New look',
+    items: [
+      'New look: black, white and grey, with square corners, thin rules and the Inter font. Dark mode is a plain charcoal version of the same style. Everything still works offline.',
+      'Want the old teal and green-terminal look back? Open the app with ?look=classic at the end of the address.',
     ],
   },
   {
